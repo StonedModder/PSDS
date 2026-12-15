@@ -8,11 +8,27 @@ from urllib.parse import parse_qs
 
 from .auth import Auth
 from .jobs import JobManager
+from .library import Library
 from .limits import DEFAULT_HOST, MAX_LOG_LINES
 from .logs import LogRing
 from .pads import PadRegistry
 from .router import Router
 from .upload import UploadStore, parse_json_body
+
+# The coverflow page loads only its own files: no CDN, no inline script or style.
+CSP_PAGE = ("default-src 'none'; script-src 'self'; style-src 'self'; "
+            "img-src 'self' blob:; connect-src 'self'; base-uri 'none'; "
+            "form-action 'none'; frame-ancestors 'none'")
+CSP_ASSET = "default-src 'none'"
+
+STATIC_DIR = Path(__file__).resolve().parent / 'static'
+
+# Exact route -> (file on disk, content type). No directory serving.
+STATIC_ROUTES = {
+    '/static/coverflow.css': ('coverflow.css', 'text/css; charset=utf-8'),
+    '/static/coverflow.mjs': ('coverflow.mjs', 'text/javascript; charset=utf-8'),
+}
+
 
 
 def _json(response: dict, status: int, payload: dict, extra_headers: dict | None = None):
@@ -37,6 +53,7 @@ class App:
         self.uploads = UploadStore(self.data_dir)
         self.jobs = JobManager(self.data_dir)
         self.pads = PadRegistry()
+        self.library = Library(self.state_dir, self.data_dir)
         self.router = Router()
         self._register()
         self.record_log('webui ready')
@@ -62,6 +79,15 @@ class App:
         self.router.post('/api/pads/pair/start', self._pads_start)
         self.router.post('/api/pads/pair/confirm', self._pads_confirm)
         self.router.prefix('DELETE', '/api/pads/', self._pads_delete)
+        # Coverflow library surface.
+        self.router.get('/', self._coverflow_page)
+        self.router.get('/coverflow', self._coverflow_page)
+        for route in STATIC_ROUTES:
+            self.router.get(route, self._static(route))
+        self.router.get('/api/library', self._library)
+        self.router.prefix('GET', '/api/art/', self._art)
+        # Browsers ask for this unprompted; answer quietly instead of logging a 404.
+        self.router.get('/favicon.ico', self._favicon)
 
     def handle(self, method: str, path: str, headers: dict, body: bytes,
                client: str = '127.0.0.1') -> tuple[int, dict, bytes]:
@@ -90,6 +116,61 @@ class App:
         self.router.handle(request['method'], path_only, request, response)
         self.record_log(f'{method.upper()} {path_only} -> {response["status"]}')
         return response['status'], response['headers'], response['body']
+
+    # -- coverflow library surface ---------------------------------------
+    def _coverflow_page(self, request: dict, _rest: str, response: dict):
+        self._send_static(response, 'coverflow.html', 'text/html; charset=utf-8', CSP_PAGE)
+
+    def _static(self, route: str):
+        filename, content_type = STATIC_ROUTES[route]
+
+        def handler(request: dict, _rest: str, response: dict):
+            self._send_static(response, filename, content_type, CSP_ASSET)
+
+        return handler
+
+    def _send_static(self, response: dict, filename: str, content_type: str, csp: str):
+        path = STATIC_DIR / filename
+        try:
+            body = path.read_bytes()
+        except OSError:
+            self.record_log(f'static missing {filename}')
+            response.update(status=404, headers={'Content-Type': 'text/plain; charset=utf-8',
+                                                 'Cache-Control': 'no-store'},
+                            body=b'Not found\n')
+            return
+        response.update(status=200, headers={
+            'Content-Type': content_type,
+            'Cache-Control': 'no-store',
+            'Content-Security-Policy': csp,
+            'X-Content-Type-Options': 'nosniff',
+            'Referrer-Policy': 'no-referrer',
+        }, body=body)
+
+    def _library(self, request: dict, _rest: str, response: dict):
+        _json(response, 200, {'ok': True, 'games': self.library.games()})
+
+    def _favicon(self, request: dict, _rest: str, response: dict):
+        response.update(status=204, headers={'Cache-Control': 'no-store'}, body=b'')
+
+    def _art(self, request: dict, rest: str, response: dict):
+        name = rest.strip('/')
+        if name.endswith('.png'):
+            name = name[:-4]
+        status, body, placeholder = self.library.art(name)
+        if status != 200:
+            _json(response, 404, {'ok': False, 'error': 'unknown art'})
+            return
+        headers = {
+            'Content-Type': 'image/png',
+            'Cache-Control': 'no-store',
+            'Content-Security-Policy': CSP_ASSET,
+            'X-Content-Type-Options': 'nosniff',
+            'Cross-Origin-Resource-Policy': 'same-origin',
+        }
+        if placeholder:
+            headers['X-PSDS-Art'] = 'placeholder'
+        response.update(status=200, headers=headers, body=body)
 
     def _status(self, request: dict, _rest: str, response: dict):
         _json(response, 200, {

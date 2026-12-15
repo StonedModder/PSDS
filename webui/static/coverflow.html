@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="referrer" content="no-referrer">
+<title>PSDS · Library</title>
+<link rel="stylesheet" href="/static/coverflow.css">
+</head>
+<body>
+<a class="skip" href="#coverflow">Skip to games</a>
+
+<header class="topbar">
+  <p class="brand">PSDS</p>
+  <p class="status" id="status-line" role="status" aria-live="polite">Connecting…</p>
+</header>
+
+<main class="stage">
+  <h1 class="headline" id="selected-title">Choose a game.</h1>
+
+  <div class="coverflow" id="coverflow" role="listbox" aria-label="Game library"
+       aria-activedescendant="" tabindex="0">
+    <div class="rail" id="rail"></div>
+  </div>
+
+  <p class="empty" id="empty-state" hidden>Choose a game. Add a cart to the library folder.</p>
+  <p class="hint">Left and right arrows browse · Enter chooses · drag to spin</p>
+</main>
+
+<section class="gate" id="gate">
+  <form class="gate-form" id="token-form" autocomplete="off">
+    <h2 class="gate-title">Open the library</h2>
+    <label class="gate-label" for="token">Session token</label>
+    <p class="gate-help">Read it from <code>state_dir/auth.token</code>. It stays in this tab and
+      travels only in an Authorization header, never in a web address.</p>
+    <input class="gate-input" id="token" name="token" type="password" required
+           spellcheck="false" autocomplete="off" autocapitalize="off">
+    <button class="gate-button" id="token-submit" type="submit">Open library</button>
+    <p class="gate-error" id="gate-error" role="alert"></p>
+  </form>
+</section>
+
+<noscript>
+  <p class="empty">This page needs JavaScript. Nothing loads from another server.</p>
+</noscript>
+
+<script type="module" src="/static/coverflow.mjs"></script>
+</body>
+</html>
