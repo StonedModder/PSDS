@@ -1,0 +1,38 @@
+# ps5-3ds - build and run the PSDS GamePad pad-screen and video-path host tests.
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+#   make -C tests/native -f Makefile.padscreen run
+#
+# Compiles test_pad_screen.cpp and test_wup_video.cpp against the shipping
+# modules in <ps5-baseline>/native (the same files the app builds): the GamePad
+# second-screen compositor and the 'V' packet video path. wup_video builds on
+# the wire primitives in wup_transport.cpp, so that file links in too and the
+# packet vectors stay pinned to the real format.
+
+OUT ?= ../../build/host
+PS5_BASELINE ?= $(abspath ../../../../ps5-baseline)
+NATIVE := $(PS5_BASELINE)/native
+CXX ?= c++
+CXXFLAGS ?= -O2
+
+SCREEN_SOURCES := test_pad_screen.cpp $(NATIVE)/pad_screen.cpp
+VIDEO_SOURCES := test_wup_video.cpp $(NATIVE)/wup_video.cpp $(NATIVE)/wup_transport.cpp
+
+$(OUT)/pad-screen-tests: $(SCREEN_SOURCES) $(NATIVE)/pad_screen.hpp Makefile.padscreen
+	mkdir -p "$(OUT)"
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -std=c++20 -Wall -Wextra -Wpedantic -Werror \
+		-I"$(NATIVE)" $(SCREEN_SOURCES) $(LDFLAGS) -o "$@"
+
+$(OUT)/wup-video-tests: $(VIDEO_SOURCES) $(NATIVE)/wup_video.hpp $(NATIVE)/pad_screen.hpp \
+		$(NATIVE)/wup_transport.hpp Makefile.padscreen
+	mkdir -p "$(OUT)"
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -std=c++20 -Wall -Wextra -Wpedantic -Werror \
+		-I"$(NATIVE)" $(VIDEO_SOURCES) $(LDFLAGS) -o "$@"
+
+.PHONY: run clean
+run: $(OUT)/pad-screen-tests $(OUT)/wup-video-tests
+	"$(OUT)/pad-screen-tests"
+	"$(OUT)/wup-video-tests"
+
+clean:
+	rm -f "$(OUT)/pad-screen-tests" "$(OUT)/wup-video-tests"
