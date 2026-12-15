@@ -102,3 +102,16 @@ Give the title the frame contract before judging it on screen:
 
 That removes the screenshot card from the loop entirely, and it is the same hook
 the coverflow needs to be judged frame by frame.
+
+## Pad ownership on this console
+
+`open` reports `klog did not list the controllers: if a real one is connected,
+titles read it and not this pad (pad evict DEVICE)`. A physical controller holds
+the pad device, so synthetic presses are unreliable: a launch attempt returns to
+the home screen with the "Recently created" card holding focus, whichever tile is
+under it. Launching by pad therefore needs either the physical controller
+disconnected, or one press by the person at the console.
+
+`shot` itself is what creates that card — each capture adds a screenshot. An
+agent that verifies by screenshotting keeps manufacturing the thing that blocks
+the next press.
