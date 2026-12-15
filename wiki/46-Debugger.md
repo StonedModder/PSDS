@@ -48,7 +48,7 @@ printf 'y\n' | hermes mcp add ps5-3ds-debug \
   --command "$PWD/.venv/bin/python" --args -m debugger
 ```
 
-The registered command runs from the agent host, so use an absolute path and the project's own interpreter. Reload a running session before use.
+The registered command runs from the agent host, so use an absolute path and the project's own interpreter. `serve_debug.py` works from any directory. A running chat needs `/reload-mcp` before the tools appear.
 
 ## Verified locally
 
@@ -67,7 +67,7 @@ The registered command runs from the agent host, so use an absolute path and the
 - [ ] **DB09** Attach a real development build through a loopback forward and repeat DB02, DB06 and DB07.
 - [x] **DB10** Confirm the server opens no listening socket and exposes no file, save, shell or process operation.
 - [x] **DB11** Read both resources and run all three prompts against a stalled fixture.
-- [ ] **DB12** Register in Hermes, run one real tool call, then confirm the entry survives a restart.
+- [x] **DB12** Register in Hermes, run one real tool call, then confirm the entry survives a restart.
 
 [Debug protocol](45-Debug-Protocol.md) · [[45-Debug-Protocol]]<br>
 [Hardware tests](40-Tests.md) · [[40-Tests]]

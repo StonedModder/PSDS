@@ -5,7 +5,7 @@
 | Area | Evidence | Next check |
 | --- | --- | --- |
 | Source inventory | [Pinned files and symbols](wiki/06-Source-Index.md) | Review behavior and exclusions by module. |
-| Debug server | 27 tests pass, including the compiled fixture end to end. | DB09: attach a real development build. |
+| Debug server | 27 tests pass; registered with Hermes and probes 13 tools. | DB09: attach a real development build. |
 | Native fixture | Two-screen program builds and serves protocol v1; 9 tests. | Audio and timing stress. |
 | Image preflight | 30 tests; private images only. | Run against your own dump. |
 | PS5 baseline | Pinned template: doctor, runtime and host tests pass. | App build blocked on the pinned SDK and clang-18. |
