@@ -26,7 +26,6 @@ import math
 from dataclasses import dataclass, field
 
 # The card, exactly as the reference's N3DS entry describes it.
-SHELL = (202, 202, 198)            # #cacac6
 
 
 @dataclass
@@ -68,14 +67,22 @@ SLOT_INNER = 0.25
 SLOT_OUTER = 0.75
 
 
+SHELL = (202, 202, 198)            # #cacac6
+GOLD = (196, 160, 74)              # the contact pads
+DARK = (46, 46, 52)                # the slot and its ribs
+PAPER = (236, 232, 224)            # the label sticker
+
+MATERIALS = {"shell": SHELL, "gold": GOLD, "dark": DARK, "paper": PAPER}
+
+
 @dataclass
 class Mesh:
     """Triangle soup in millimetres: x right, y down, z out of the face."""
 
-    triangles: list = field(default_factory=list)   # ((x,y,z) * 3) per entry
+    triangles: list = field(default_factory=list)   # ((x,y,z) * 3, material)
 
-    def add(self, a, b, c) -> None:
-        self.triangles.append((a, b, c))
+    def add(self, a, b, c, material: str = "shell") -> None:
+        self.triangles.append((a, b, c, material))
 
     def extend(self, other: "Mesh") -> None:
         self.triangles.extend(other.triangles)
@@ -245,9 +252,57 @@ def contact_pins(spec: CardSpec) -> Mesh:
         for i in range(4):
             a, b = corners[i], corners[(i + 1) % 4]
             c, d = top[i], top[(i + 1) % 4]
-            mesh.add(a, b, c)
-            mesh.add(b, d, c)
+            mesh.add(a, b, c, "dark")
+            mesh.add(b, d, c, "dark")
     return mesh
+
+
+def contact_strip(spec: CardSpec) -> Mesh:
+    """The gold contact pads along the card's bottom edge.
+
+    A 3DS cartridge plugs in on its bottom edge: a row of pads set into a
+    shallow recess, which is what the eye expects to see when the card tips
+    back. They are geometry, not paint.
+    """
+    gold = Mesh()
+    z_back = -spec.thickness / 2 + spec.contacts_depth
+    z_front = spec.thickness / 2 - spec.contacts_depth
+    pitch = spec.contacts_pitch
+    pad_w = spec.contacts_pad
+    for index in range(int(spec.contacts_count)):
+        x = spec.contacts_left + index * pitch + (pitch - pad_w) / 2
+        y_top = spec.height - 2.4
+        y_bottom = spec.height - 0.2
+        # A pad as a thin slab standing proud of the recess floor.
+        corners = [(x, y_top, z_back), (x + pad_w, y_top, z_back),
+                   (x + pad_w, y_bottom, z_back), (x, y_bottom, z_back)]
+        front = [(a, b, z_front) for a, b, _ in corners]
+        for i in range(4):
+            a, b = corners[i], corners[(i + 1) % 4]
+            c, d = front[i], front[(i + 1) % 4]
+            gold.add(a, b, c, "gold")
+            gold.add(b, d, c, "gold")
+        gold.add(front[0], front[1], front[2], "gold")
+        gold.add(front[0], front[2], front[3], "gold")
+    return gold
+
+
+def grip_ridges(spec: CardSpec) -> Mesh:
+    """The shallow moulded grooves down each side, for grip and insertion."""
+    ridges = Mesh()
+    half = spec.thickness / 2
+    for side in (0.0, 1.0):
+        x = side * spec.width - (0.45 if side else -0.45)
+        for band in range(3):
+            y_from = spec.tab_bottom + 1.0 + band * 7.0
+            y_to = y_from + 3.4
+            z_in = half - 0.35
+            z_out = half
+            corners = [(x, y_from, z_in), (x, y_to, z_in)]
+            outer = [(a, b, z_out) for a, b, _ in corners]
+            ridges.add(corners[0], corners[1], outer[1])
+            ridges.add(corners[0], outer[1], outer[0])
+    return ridges
 
 
 def build(spec: CardSpec = N3DS) -> Mesh:
@@ -261,6 +316,8 @@ def build(spec: CardSpec = N3DS) -> Mesh:
     mesh.extend(cap(spec, front_outline, half, front=True))
     mesh.extend(cap(spec, back_outline, -half, front=False))
     mesh.extend(contact_pins(spec))
+    mesh.extend(contact_strip(spec))
+    mesh.extend(grip_ridges(spec))
     return mesh
 
 
@@ -295,7 +352,8 @@ def render_mesh(cards, camera, art=None, width=1280, height=720):
     light = (0.35, 0.62, 0.70)
     for mesh, turn, tx, ty, selected in cards:
         cos_t, sin_t = math.cos(turn), math.sin(turn)
-        for (a, b, c) in mesh.triangles:
+        for (a, b, c, material) in mesh.triangles:
+            base = MATERIALS.get(material, SHELL)
             # To camera space: y up in the model, y down on screen.
             proj = []
             for (vx, vy, vz) in (a, b, c):
@@ -326,9 +384,9 @@ def render_mesh(cards, camera, art=None, width=1280, height=720):
             shade = 0.32 + 0.72 * diffuse
             warm = (255, 176, 64) if selected else (0, 0, 0)
             boost = 0.85 * rim if selected else 0.0
-            red = int(SHELL[0] * shade + 26 * rim + warm[0] * boost)
-            green = int(SHELL[1] * shade + 26 * rim + warm[1] * boost)
-            blue = int(SHELL[2] * shade + 26 * rim + warm[2] * boost)
+            red = int(base[0] * shade + 26 * rim + warm[0] * boost)
+            green = int(base[1] * shade + 26 * rim + warm[1] * boost)
+            blue = int(base[2] * shade + 26 * rim + warm[2] * boost)
 
             min_x = max(0, int(min(x0, x1, x2)))
             max_x = min(width - 1, int(max(x0, x1, x2)) + 1)
