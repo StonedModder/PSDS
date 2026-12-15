@@ -8,8 +8,10 @@ Build a native PS5 title from a 3DS game you own. Play on the TV with a DualSens
 | --- | --- |
 | Debug server | 27 tests pass. Stdio MCP only; no console build attached. |
 | Native fixture | Two-screen host app; 9 tests. Protocol v1. |
-| Image preflight | 33 tests. Private images only; no paths or digests printed. |
-| PS5 baseline | 8 host tests for the pinned template check. App build blocked on SDK and clang-18. |
+| Image preflight | 34 tests. Private images only; no paths or digests printed. Accepts real dump names. |
+| Web UI backend | 15 tests. Loopback, token auth, upload tickets, job logs, cleanup gated on a verified build. |
+| Pad library | 19 tests. C ABI plus Python reference; explicit pairing code, per-app tokens. |
+| PS5 baseline | Pinned template builds and packages with the hash-verified v0.42 SDK; `make test` passes. clang 20 works here; clang 18 fails on libstdc++ 16. Host-only so far. |
 | GamePad / integration | Not tested on hardware. |
 
 ## Quickstart
