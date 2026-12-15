@@ -44,10 +44,14 @@ class PreflightTests(unittest.TestCase):
         self.assertNotIn(self.alias, json.dumps(result))
         self.assertNotIn(str(self.root), json.dumps(result))
 
+    def test_real_dump_name_is_accepted(self):
+        self.reject(error="missing image",
+                    alias="Pokemon Alpha Sapphire (USA) (En,Ja,Fr,De,Es,It,Ko) (Rev 2)")
+
     def test_only_simple_alias(self):
         self.image.write_bytes(homebrew())
         for alias in ("./" + self.alias, str(self.image.with_suffix("")), "x\\y",
-                      "", "..", "a.b", "-a", "_a", "α", "a" * 65, "a\0", b"a", None, 1):
+                      "", "..", ".", "a/b", "-a", "a" * 201, "a\0", "α", b"a", None, 1):
             with self.subTest(alias=alias):
                 self.reject(alias=alias)
 

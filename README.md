@@ -1,26 +1,69 @@
 # PSDS — PlayStation Dual Screen
 
-A plan for building native PS5 titles from 3DS games you own, with optional Wii U GamePad support.
+Build a native PS5 title from a 3DS game you own. Play on the TV with a DualSense, or use a real Wii U GamePad for the lower screen and touch. The PC builds the game; it is not required in the play path.
 
-**Status:** Planning. No build is available. No games, keys or firmware are included.
-
-- [Start here](wiki/00-Home.md)
-- [Milestones](wiki/11-Build-Plan.md)
-- [Implementation plan](PLAN.md)
-- [Project checklist](wiki/01-Open-Items.md)
-- [GamePad support](wiki/30-GamePad.md)
-- [Compatibility](wiki/41-Compatibility.md)
-- [Debug server](wiki/46-Debugger.md)
-- [Current work](PROGRESS.md)
-
-## Status
+**Status:** Foundation. Host-side tools and tests work. No console build yet. No games, keys or firmware are included.
 
 | Part | State |
 | --- | --- |
-| Debug server | 27 tests pass, including the compiled fixture. No console build attached. |
-| Native fixture | In progress. |
-| PS5 baseline | In progress. |
+| Debug server | 27 tests pass. Stdio MCP only; no console build attached. |
+| Native fixture | Two-screen host app; 9 tests. Protocol v1. |
+| Image preflight | 33 tests. Private images only; no paths or digests printed. |
+| PS5 baseline | 8 host tests for the pinned template check. App build blocked on SDK and clang-18. |
+| GamePad / integration | Not tested on hardware. |
 
-Open `wiki` as a vault in Obsidian. On GitHub, use the named links. The bracketed note names are for Obsidian.
+## Quickstart
 
-[Source index](wiki/06-Source-Index.md) · [Release requirements](wiki/42-Release.md) · [Contributing to the wiki](wiki/43-Maintenance.md)
+```sh
+make setup          # uv sync --frozen
+make test           # all host suites (77)
+make test-debug     # debugger suite only
+make lint
+make debug          # stdio MCP server (fixture or forwarded build)
+```
+
+Host fixture binary:
+
+```sh
+make -C native/debug
+echo HELLO | build/host/two-screens
+```
+
+Private image check (your dump folder, never committed):
+
+```sh
+uv run python -m builder.cli --root ~/dumps --alias my-game
+```
+
+## Layout
+
+| Path | Purpose |
+| --- | --- |
+| `builder/` | Desktop build engine; image preflight and CLI today. |
+| `debugger/` | Stdio MCP debug server for one development build. |
+| `native/debug/` | Host two-screen fixture implementing protocol v1. |
+| `fixtures/` | Original scene sources for host tests. |
+| `tests/` | Host suites: debug, fixture, builder, baseline. |
+| `tools/` | Offline baseline pin check for the native template. |
+| `pad/` | Planned GamePad / Stream library boundary. |
+| `webui/` | Planned desktop builder UI. |
+| `wiki/` | Project vault (open in Obsidian). |
+| `docs/` | Architecture and repo map. |
+
+Full map: [docs/REPO-LAYOUT.md](docs/REPO-LAYOUT.md). Boundaries: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+## Docs
+
+| Link | What |
+| --- | --- |
+| [wiki/00-Home.md](wiki/00-Home.md) | Project home and map |
+| [PLAN.md](PLAN.md) | Implementation steps |
+| [PROGRESS.md](PROGRESS.md) | Current milestone |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | Branch, test and evidence rules |
+| [wiki/01-Open-Items.md](wiki/01-Open-Items.md) | Acceptance checklist |
+| [wiki/46-Debugger.md](wiki/46-Debugger.md) | Debug server |
+| [wiki/43-Maintenance.md](wiki/43-Maintenance.md) | Wiki update rules |
+
+## License
+
+Undecided. Nothing has been released. See [wiki/42-Release.md](wiki/42-Release.md).

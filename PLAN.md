@@ -1,12 +1,14 @@
 # Implementation plan
 
+**Product:** PSDS (PlayStation Dual Screen).
+
 **Goal:** Build one game locally, start it on PS5 and use the real Wii U GamePad without a computer in the play path.
 
-**Architecture:** A desktop builder prepares and recompiles a program ahead of time. A native title provides the 3DS runtime and independent displays. A separate sender thread handles the GamePad. DualSense and TV operation remain independent of that connection.
+**Architecture:** A desktop builder prepares and recompiles a program ahead of time. A native title provides the 3DS runtime and independent displays. A separate sender thread handles the GamePad. DualSense and TV operation remain independent of that connection. Boundaries: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Layout: [docs/REPO-LAYOUT.md](docs/REPO-LAYOUT.md).
 
 **Proposed stack:** 3Dii U’s modified 3dsrecomp, generated C, C/C++ adapters, native PS5 template, candidate OpenGL renderer, libwupstream and its modified x264. Verify each before adoption.
 
-[Project wiki](wiki/00-Home.md) · [Acceptance tasks](wiki/01-Open-Items.md) · [Pinned sources](wiki/06-Source-Index.md)
+[Project wiki](wiki/00-Home.md) · [Acceptance tasks](wiki/01-Open-Items.md) · [Pinned sources](wiki/06-Source-Index.md) · [Contributing](CONTRIBUTING.md)
 
 ## Scope
 

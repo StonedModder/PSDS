@@ -26,7 +26,8 @@ _SUFFIXES = {
     ".cia": "CIA",
     ".3dsx": "3DSX",
 }
-_ALIAS = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
+# Real dump names contain spaces, dots and parentheses; separators never do.
+_ALIAS = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._()+&,'!#%@~\[\]-]{0,199}")
 _DIGEST = re.compile(rb"[a-fA-F0-9]{64}(?:\r?\n)?")
 _UNIT = 0x200  # The 3DS media unit used by NCSD/NCCH offsets and sizes.
 _LIMIT = 8 << 30  # Refuse to even hash more than this, so a scan stays bounded.

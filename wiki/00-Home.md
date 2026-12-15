@@ -1,5 +1,5 @@
 ---
-title: "3DS on PS5"
+title: "PSDS"
 tier: project
 status: open
 sources:
@@ -8,9 +8,9 @@ updated: 2026-12-15
 tags: [ps5, project]
 ---
 
-# 3DS on PS5
+# PSDS
 
-**Planning · No PS5 build or GamePad test yet.**
+**PlayStation Dual Screen · Foundation · No PS5 build or GamePad test yet.**
 
 Build a 3DS game on a computer. Open it from the PS5 home screen. Play on the TV with a DualSense, or use a real Wii U GamePad for the lower screen and touch.
 
@@ -37,6 +37,14 @@ Build a 3DS game on a computer. Open it from the PS5 home screen. Play on the TV
 - [Decisions and corrections](02-Decisions.md) · [[02-Decisions]]
 - [What counts as tested](03-Evidence.md) · [[03-Evidence]]
 - [Terms](04-Glossary.md) · [[04-Glossary]]
+
+## Repo docs
+
+- [README](../README.md) — status and quickstart
+- [Contributing](../CONTRIBUTING.md) — branch, tests, private files
+- [Architecture](../docs/ARCHITECTURE.md) — runtime, debug, builder, UI, pad
+- [Repo layout](../docs/REPO-LAYOUT.md) — directory map
+- [Implementation plan](../PLAN.md) · [Current work](../PROGRESS.md)
 
 ## Scope
 

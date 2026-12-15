@@ -1,0 +1,202 @@
+"""PSDS web UI application: routes, auth gate, JSON helpers."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Callable
+from urllib.parse import parse_qs
+
+from .auth import Auth
+from .jobs import JobManager
+from .limits import DEFAULT_HOST, MAX_LOG_LINES
+from .logs import LogRing
+from .pads import PadRegistry
+from .router import Router
+from .upload import UploadStore, parse_json_body
+
+
+def _json(response: dict, status: int, payload: dict, extra_headers: dict | None = None):
+    body = json.dumps(payload, separators=(',', ':'), sort_keys=True).encode('utf-8')
+    headers = {'Content-Type': 'application/json', 'Cache-Control': 'no-store'}
+    if extra_headers:
+        headers.update(extra_headers)
+    response.update(status=status, headers=headers, body=body)
+
+
+class App:
+    def __init__(self, state_dir: Path, data_dir: Path, log: Callable[[str], None] | None = None,
+                 host: str = DEFAULT_HOST):
+        self.state_dir = Path(state_dir)
+        self.data_dir = Path(data_dir)
+        self.data_dir.mkdir(parents=True, exist_ok=True)
+        self._external_log = log
+        self.host = host
+        self.auth = Auth(self.state_dir)
+        self.token = self.auth.token
+        self.logs = LogRing()
+        self.uploads = UploadStore(self.data_dir)
+        self.jobs = JobManager(self.data_dir)
+        self.pads = PadRegistry()
+        self.router = Router()
+        self._register()
+        self.record_log('webui ready')
+
+    def record_log(self, line: str):
+        self.logs.append(line)
+        if self._external_log:
+            self._external_log(line)
+
+    def log(self, line: str):
+        self.record_log(line)
+
+    def _register(self):
+        self.router.get('/api/status', self._status)
+        self.router.get('/api/logs', self._logs)
+        self.router.post('/api/upload/ticket', self._upload_ticket)
+        self.router.prefix('PUT', '/api/upload/', self._upload_put)
+        self.router.prefix('POST', '/api/upload/', self._upload_post)
+        self.router.post('/api/jobs', self._jobs_create)
+        self.router.prefix('GET', '/api/jobs/', self._jobs_get)
+        self.router.prefix('POST', '/api/jobs/', self._jobs_post)
+        self.router.get('/api/pads', self._pads_list)
+        self.router.post('/api/pads/pair/start', self._pads_start)
+        self.router.post('/api/pads/pair/confirm', self._pads_confirm)
+        self.router.prefix('DELETE', '/api/pads/', self._pads_delete)
+
+    def handle(self, method: str, path: str, headers: dict, body: bytes,
+               client: str = '127.0.0.1') -> tuple[int, dict, bytes]:
+        folded = {str(k).lower(): v for k, v in headers.items()}
+        request = {
+            'method': method.upper(),
+            'path': path.split('?', 1)[0],
+            'query': path.split('?', 1)[1] if '?' in path else '',
+            'headers': folded,
+            'body': body or b'',
+            'client': client,
+        }
+        response: dict = {
+            'status': 500,
+            'headers': {'Content-Type': 'text/plain; charset=utf-8'},
+            'body': b'Internal error\n',
+        }
+        path_only = request['path']
+        if path_only.startswith('/api/'):
+            if not self.auth.check(folded.get('authorization')):
+                self.record_log(f'auth fail method={method} path={path_only} client={client}')
+                response.update(status=401, headers={'Content-Type': 'application/json',
+                                                     'Cache-Control': 'no-store'},
+                                body=b'{"ok":false,"error":"unauthorized"}')
+                return response['status'], response['headers'], response['body']
+        self.router.handle(request['method'], path_only, request, response)
+        self.record_log(f'{method.upper()} {path_only} -> {response["status"]}')
+        return response['status'], response['headers'], response['body']
+
+    def _status(self, request: dict, _rest: str, response: dict):
+        _json(response, 200, {
+            'ok': True,
+            'app': 'psds',
+            'host': self.host,
+            'jobs': self.jobs.count(),
+            'pads': self.pads.count(),
+            'uploads': self.uploads.open_count(),
+        })
+
+    def _logs(self, request: dict, _rest: str, response: dict):
+        qs = parse_qs(request['query'], keep_blank_values=False)
+        raw = (qs.get('tail') or ['100'])[0]
+        try:
+            n = int(raw)
+        except ValueError:
+            _json(response, 400, {'ok': False, 'error': 'invalid'})
+            return
+        if n < 1 or n > MAX_LOG_LINES:
+            _json(response, 400, {'ok': False, 'error': 'invalid'})
+            return
+        lines, total = self.logs.tail(n)
+        _json(response, 200, {'ok': True, 'lines': lines, 'total': total})
+
+    def _upload_ticket(self, request: dict, _rest: str, response: dict):
+        data = parse_json_body(request['body'])
+        if data is None:
+            _json(response, 400, {'ok': False, 'error': 'invalid'})
+            return
+        status, payload = self.uploads.create(
+            data.get('alias'), data.get('suffix'), data.get('size'))
+        _json(response, status, payload)
+
+    def _upload_put(self, request: dict, rest: str, response: dict):
+        ticket_id = rest.strip('/')
+        if not ticket_id or '/' in ticket_id:
+            _json(response, 404, {'ok': False, 'error': 'unknown ticket'})
+            return
+        status, payload = self.uploads.write(ticket_id, request['body'])
+        _json(response, status, payload)
+
+    def _upload_post(self, request: dict, rest: str, response: dict):
+        parts = [p for p in rest.split('/') if p]
+        if len(parts) == 2 and parts[1] == 'commit':
+            status, payload = self.uploads.commit(parts[0])
+            _json(response, status, payload)
+            return
+        _json(response, 404, {'ok': False, 'error': 'not found'})
+
+    def _jobs_create(self, request: dict, _rest: str, response: dict):
+        data = parse_json_body(request['body']) or {}
+        status, payload = self.jobs.start(data.get('alias'))
+        _json(response, status, payload)
+
+    def _jobs_get(self, request: dict, rest: str, response: dict):
+        parts = [p for p in rest.split('/') if p]
+        if len(parts) == 1:
+            status, payload = self.jobs.get(parts[0])
+            _json(response, status, payload)
+            return
+        if len(parts) == 2 and parts[1] == 'log':
+            qs = parse_qs(request['query'], keep_blank_values=False)
+            raw = (qs.get('offset') or ['0'])[0]
+            try:
+                offset = int(raw)
+            except ValueError:
+                _json(response, 400, {'ok': False, 'error': 'invalid'})
+                return
+            status, payload = self.jobs.log(parts[0], offset)
+            _json(response, status, payload)
+            return
+        _json(response, 404, {'ok': False, 'error': 'not found'})
+
+    def _jobs_post(self, request: dict, rest: str, response: dict):
+        parts = [p for p in rest.split('/') if p]
+        if len(parts) == 2 and parts[1] == 'cancel':
+            status, payload = self.jobs.cancel(parts[0])
+            _json(response, status, payload)
+            return
+        if len(parts) == 2 and parts[1] == 'cleanup':
+            status, payload = self.jobs.cleanup(parts[0])
+            _json(response, status, payload)
+            return
+        _json(response, 404, {'ok': False, 'error': 'not found'})
+
+    def _pads_list(self, request: dict, _rest: str, response: dict):
+        status, payload = self.pads.list()
+        _json(response, status, payload)
+
+    def _pads_start(self, request: dict, _rest: str, response: dict):
+        status, payload = self.pads.start()
+        _json(response, status, payload)
+
+    def _pads_confirm(self, request: dict, _rest: str, response: dict):
+        data = parse_json_body(request['body']) or {}
+        status, payload = self.pads.confirm(data.get('code'), data.get('name'))
+        _json(response, status, payload)
+
+    def _pads_delete(self, request: dict, rest: str, response: dict):
+        pad_id = rest.strip('/')
+        if not pad_id or '/' in pad_id:
+            _json(response, 404, {'ok': False, 'error': 'unknown pad'})
+            return
+        status, payload = self.pads.remove(pad_id)
+        _json(response, status, payload)
+
+
+def create_app(*, state_dir, data_dir, log=None, host=DEFAULT_HOST, **_kwargs) -> App:
+    return App(Path(state_dir), Path(data_dir), log=log, host=host)
