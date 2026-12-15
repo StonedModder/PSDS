@@ -880,33 +880,31 @@ void test_state_machine()
     begin("options-opens-the-settings-pane");
     shell.handle(Action::options);
     CHECK(shell.screen() == Screen::settings);
-    CHECK(shell.settings_row() == SettingsRow::wrap);
+    CHECK(shell.settings_row() == SettingsRow::screen);
     shell.handle(Action::back);
     CHECK(shell.screen() == Screen::browse);
 
     begin("settings-rows-move-and-wrap");
     shell.handle(Action::options);
     shell.handle(Action::up);
-    CHECK(shell.settings_row() == SettingsRow::close);
+    CHECK(shell.settings_row() == SettingsRow::about);
     shell.handle(Action::down);
-    CHECK(shell.settings_row() == SettingsRow::wrap);
+    CHECK(shell.settings_row() == SettingsRow::screen);
     shell.handle(Action::down);
-    CHECK(shell.settings_row() == SettingsRow::shadows);
+    CHECK(shell.settings_row() == SettingsRow::second);
 
-    begin("settings-toggle-wrap-and-shadows");
+    begin("settings-rows-are-informational");
+    // coverflow/ui.py's panel rows show values; they change no state. Only
+    // the last row (or OPTIONS/BACK) leaves the pane.
     CHECK(shell.wrap() && shell.shadows());
-    shell.handle(Action::confirm); // shadows row
-    CHECK(!shell.shadows());
-    shell.handle(Action::left); // toggles back
-    CHECK(shell.shadows());
-    shell.handle(Action::up); // wrap row
-    shell.handle(Action::right);
-    CHECK(!shell.wrap());
+    shell.handle(Action::confirm);
+    CHECK(shell.screen() == Screen::settings);
+    CHECK(shell.wrap() && shell.shadows());
     shell.handle(Action::options); // closes the pane
     CHECK(shell.screen() == Screen::browse);
 
-    begin("wrap-off-clamps-the-selection");
-    shell.handle(Action::left); // selection is 0
+    begin("selection-moves-one-step-per-press");
+    shell.handle(Action::left); // selection was 1
     CHECK(shell.selected_index() == 0);
     shell.handle(Action::right);
     CHECK(shell.selected_index() == 1);
@@ -915,7 +913,9 @@ void test_state_machine()
     shell.handle(Action::options);
     shell.handle(Action::down);
     shell.handle(Action::down);
-    CHECK(shell.settings_row() == SettingsRow::close);
+    shell.handle(Action::down);
+    shell.handle(Action::down);
+    CHECK(shell.settings_row() == SettingsRow::about);
     shell.handle(Action::confirm);
     CHECK(shell.screen() == Screen::browse);
 
@@ -932,8 +932,9 @@ void test_state_machine()
 
     begin("render-draws-title-count-and-empty-state");
     std::vector<Pixel> frame(static_cast<std::size_t>(kFrameWidth) * kFrameHeight);
-    const Pixel ink = pack(232, 236, 244);
-    const Pixel muted = pack(148, 160, 182);
+    const Pixel ink = pack(232, 236, 244);       // ui.py TEXT
+    const Pixel title_ink = pack(255, 176, 64);  // ui.py ACCENT (the large title)
+    const Pixel muted = pack(140, 148, 162);      // ui.py TEXT_DIM
     auto count_ink = [&](const std::vector<Pixel> &buffer, int x0, int y0, int x1, int y1,
                          Pixel colour) {
         int found = 0;
@@ -948,10 +949,10 @@ void test_state_machine()
         return found;
     };
     shell.render(frame);
-    CHECK(count_ink(frame, 1300, 40, 1900, 100, muted) > 20); // "5 GAMES"
-    CHECK(count_ink(frame, 300, 905, 1620, 970, ink) > 20);   // selected title
+    CHECK(count_ink(frame, 300, 745, 1620, 815, title_ink) > 20); // accent title
+    CHECK(count_ink(frame, 700, 855, 1220, 900, muted) > 20);     // "1 / 5" counter
     empty.render(frame);
-    CHECK(count_ink(frame, 400, 770, 1520, 870, ink) > 20);   // "Choose a game."
+    CHECK(count_ink(frame, 300, 745, 1620, 815, ink) > 20);       // "Choose a game."
 
     begin("render-maps-covers-onto-the-selected-card");
     // Let the snap animation settle exactly so the selection is the centred
