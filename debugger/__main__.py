@@ -33,7 +33,7 @@ if args.forward and not args.build:
     raise SystemExit('--build is required with --forward.')
 station = Station(args)
 
-mcp = FastMCP('3DS on PS5',instructions=(
+mcp = FastMCP('PSDS',instructions=(
     'Inspect and test one running development build. Start with status, connect, then capture. '
     'Playback and input change state, so require --control and restore ordinary play on disconnect.'),
     log_level='WARNING')

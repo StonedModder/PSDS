@@ -1,4 +1,4 @@
-# 3DS on PS5
+# PSDS — PlayStation Dual Screen
 
 A plan for building native PS5 titles from 3DS games you own, with optional Wii U GamePad support.
 
