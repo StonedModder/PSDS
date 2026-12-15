@@ -28,6 +28,8 @@ Build a 3DS game on a computer. Open it from the PS5 home screen. Play on the TV
 - [Wii U GamePad](30-GamePad.md) · [[30-GamePad]]
 - [Compatibility](41-Compatibility.md) · [[41-Compatibility]]
 - [Hardware tests](40-Tests.md) · [[40-Tests]]
+- [Debug protocol](45-Debug-Protocol.md) · [[45-Debug-Protocol]]
+- [Debug server](46-Debugger.md) · [[46-Debugger]]
 - [File and function index](06-Source-Index.md) · [[06-Source-Index]]
 - [Upstream reading list](07-Document-Map.md) · [[07-Document-Map]]
 - [Open-source release](42-Release.md) · [[42-Release]]

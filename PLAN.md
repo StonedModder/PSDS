@@ -19,6 +19,12 @@ The paths below are proposals, not existing source files. Use original test prog
 - In `native/`, after selecting the actual fresh values: `make init TITLE_ID="$TITLE_ID" APP_NAME="$APP_NAME"`, `make doctor`, `make`, `make lint`, `make test`. Check each exit code and inspect the actual test list. Reference: [baseline](wiki/12-PS5-References.md).
 - Verify native image type, runtime digest, dependencies, identity, package integrity and all files. During a hardware test, verify staged files, permissions, exact registration and running process. Record a visible frame and normal shell close. Stop on an unexplained difference. Do not change the console environment.
 
+## Task 1b — Debug server (DB01–DB12)
+
+- Keep `debugger/` stdio-only: no listener, file, save, shell or process tool. Run `make test-debug`; it must pass before any hardware session.
+- Attach a build only through a private loopback forward with `--build`, and require `--control` for playback, input and scenarios. Confirm playback is restored on disconnect.
+- Do not extend the protocol without updating [the protocol](wiki/45-Debug-Protocol.md); client, server and fixture parse the same fields.
+
 ## Task 2 — Controlled input and host proof (C01–C11, X03)
 
 - Write expected register, pixel, audio and save results first in `tests/fixtures/two_screens/expected.json`. Verify missing or altered output fails comparison in `tests/host/test_fixture.py`.

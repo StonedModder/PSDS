@@ -26,6 +26,7 @@ tags: [ps5, tasks]
 | [Stream checklist](31-Stream.md) · [[31-Stream]] | W01–W17, V01–V12 | Test every host call against a real GamePad, including close. |
 | [GamePad software](32-GamePad-System.md) · [[32-GamePad-System]] | H01–H10, L01–L07, J01–J03 | Document compatible device functions and upstream-only boundaries. |
 | [Hardware tests](40-Tests.md) · [[40-Tests]] | X01–X07, Y01–Y07 | Native launch, combined demonstration and recovery tests. |
+| [Debug server](46-Debugger.md) · [[46-Debugger]] | DB01–DB12 | Server limits hold, then one real development build attaches. |
 | [Compatibility](41-Compatibility.md) · [[41-Compatibility]] | U01–U05 | Verify reporting and separate hardware results. |
 | [Open-source release](42-Release.md) · [[42-Release]] | Z01–Z08 | Reproduce a clean distribution and clear the release review. |
 

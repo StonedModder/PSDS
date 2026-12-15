@@ -59,7 +59,8 @@ These are upstream options, not PS5 commands. A row is closed only when every op
 [3DS on PS5](00-Home.md) · [[00-Home]]<br>
 [Project checklist](01-Open-Items.md) · [[01-Open-Items]]<br>
 [File and function index](06-Source-Index.md) · [[06-Source-Index]]<br>
-[Open-source release](42-Release.md) · [[42-Release]]
+[Open-source release](42-Release.md) · [[42-Release]]<br>
+[Debug server](46-Debugger.md) · [[46-Debugger]]
 
 ## Sources
 

@@ -10,7 +10,16 @@ A plan for building native PS5 titles from 3DS games you own, with optional Wii 
 - [Project checklist](wiki/01-Open-Items.md)
 - [GamePad support](wiki/30-GamePad.md)
 - [Compatibility](wiki/41-Compatibility.md)
+- [Debug server](wiki/46-Debugger.md)
 - [Current work](PROGRESS.md)
+
+## Status
+
+| Part | State |
+| --- | --- |
+| Debug server | 27 tests pass, including the compiled fixture. No console build attached. |
+| Native fixture | In progress. |
+| PS5 baseline | In progress. |
 
 Open `wiki` as a vault in Obsidian. On GitHub, use the named links. The bracketed note names are for Obsidian.
 
