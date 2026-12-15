@@ -15,6 +15,7 @@ from .logs import LogRing
 from .pads import PadRegistry
 from .router import Router
 from .upload import UploadStore, parse_json_body
+from tools.compat_report import CompatError, render_report
 
 # The coverflow page loads only its own files: no CDN, no inline script or style.
 CSP_PAGE = ("default-src 'none'; script-src 'self'; style-src 'self'; "
@@ -78,6 +79,8 @@ class App:
         self.router.post('/api/jobs', self._jobs_create)
         self.router.prefix('GET', '/api/jobs/', self._jobs_get)
         self.router.prefix('POST', '/api/jobs/', self._jobs_post)
+        # Compatibility reporting: per-game results -> wiki-worded tables.
+        self.router.post('/api/compat/report', self._compat_report)
         self.router.get('/api/pads', self._pads_list)
         self.router.post('/api/pads/pair/start', self._pads_start)
         self.router.post('/api/pads/pair/confirm', self._pads_confirm)
@@ -232,8 +235,20 @@ class App:
 
     def _jobs_create(self, request: dict, _rest: str, response: dict):
         data = parse_json_body(request['body']) or {}
-        status, payload = self.jobs.start(data.get('alias'))
+        status, payload = self.jobs.start(data.get('alias'), root=data.get('root'))
         _json(response, status, payload)
+
+    def _compat_report(self, request: dict, _rest: str, response: dict):
+        data = parse_json_body(request['body'])
+        if not isinstance(data, dict) or not isinstance(data.get('records'), list):
+            _json(response, 400, {'ok': False, 'error': 'invalid'})
+            return
+        try:
+            table = render_report(data['records'])
+        except CompatError as exc:
+            _json(response, 400, {'ok': False, 'error': str(exc)})
+            return
+        _json(response, 200, {'ok': True, 'table': table})
 
     def _jobs_get(self, request: dict, rest: str, response: dict):
         parts = [p for p in rest.split('/') if p]

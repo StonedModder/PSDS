@@ -1,0 +1,41 @@
+# ps5-3ds - build and run the PSDS graphics/audio host tests.
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+#   make -C tests/graphics -f Makefile.graphics run
+#
+# Compiles the shipping modules in <repo>/graphics (the PICA200 command
+# processor, the vertex shader interpreter, the texture decoders and the
+# PCM voice mixer) against the hand-assembled tests in this directory.
+
+OUT ?= ../../build/host
+GRAPHICS := ../../graphics
+CXX ?= c++
+CXXFLAGS ?= -O2
+WARNINGS := -Wall -Wextra -Wpedantic
+
+GFX_SOURCES := $(GRAPHICS)/command_processor.cpp $(GRAPHICS)/shader_isa.cpp \
+	$(GRAPHICS)/shader_interpreter.cpp $(GRAPHICS)/texture.cpp $(GRAPHICS)/pcm_mix.cpp
+GFX_HEADERS := $(wildcard $(GRAPHICS)/*.hpp) test_harness.hpp
+
+TESTS := command-processor-tests shader-interpreter-tests texture-decode-tests pcm-mix-tests
+
+define build_test
+$(OUT)/$(1): $(2) $(GFX_SOURCES) $(GFX_HEADERS) Makefile.graphics
+	mkdir -p "$(OUT)"
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -std=c++20 $(WARNINGS) \
+		-I"$(GRAPHICS)" $(2) $(GFX_SOURCES) $(LDFLAGS) -o "$$@"
+endef
+
+$(eval $(call build_test,command-processor-tests,test_command_processor.cpp))
+$(eval $(call build_test,shader-interpreter-tests,test_shader_interpreter.cpp))
+$(eval $(call build_test,texture-decode-tests,test_texture_decode.cpp))
+$(eval $(call build_test,pcm-mix-tests,test_pcm_mix.cpp))
+
+.PHONY: all run clean
+all: $(TESTS:%=$(OUT)/%)
+
+run: all
+	@for t in $(TESTS); do echo "== $$t =="; "$(OUT)/$$t" || exit 1; done
+
+clean:
+	rm -f $(TESTS:%=$(OUT)/%)

@@ -1,0 +1,19 @@
+# ps5-3ds - run the PSDS local-play rooms suite.
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+#   make -C tests/rooms -f Makefile.rooms run
+#
+# Runs the room-protocol, session, migration and abuse-limit tests: every
+# case drives two or three peers as real threads over 127.0.0.1 UDP sockets
+# against a live RoomServer (rooms/). No mocks, no loopback bypass.
+
+UV ?= uv
+PYTHON := $(UV) run --frozen --group dev python
+ROOT := $(abspath ../..)
+
+.PHONY: run clean
+run:
+	cd "$(ROOT)" && $(PYTHON) -m pytest -q tests/rooms
+
+clean:
+	rm -rf "$(ROOT)/tests/rooms/__pycache__" "$(ROOT)/rooms/__pycache__"

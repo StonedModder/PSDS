@@ -1004,10 +1004,131 @@ void test_art_decode()
     CHECK(psds_png_decode(nullptr, 0, &bad) == 0);
 }
 
+// --- the selected card's label (console defect: blank grey centre) -------
+
+// The five hue classes of the solid test covers, checked by channel
+// dominance so shading, dimming and the amber glow cannot fake them.
+int hue_class(ps5::shell::Pixel pixel)
+{
+    const int red = static_cast<int>(pixel & 0xffu);
+    const int green = static_cast<int>((pixel >> 8) & 0xffu);
+    const int blue = static_cast<int>((pixel >> 16) & 0xffu);
+    if (red > green + 30 && red > blue + 30 && green < 120 && blue < 120)
+        return 0; // red
+    if (green > red + 30 && green > blue + 30 && red < 140 && blue < 140)
+        return 1; // green
+    if (blue > red + 30 && blue > green + 30 && red < 140 && green < 140)
+        return 2; // blue
+    if (red > blue + 40 && green > blue + 40 && red > 90 && green > 90)
+        return 3; // yellow
+    if (red > green + 30 && blue > green + 30 && red > 70 && blue > 70)
+        return 4; // purple
+    return -1;
+}
+
+int count_hue(const std::vector<ps5::shell::Pixel> &frame, int x0, int y0, int x1, int y1,
+              int klass)
+{
+    int found = 0;
+    for (int y = y0; y < y1; ++y)
+    {
+        for (int x = x0; x < x1; ++x)
+        {
+            const std::size_t at =
+                static_cast<std::size_t>(y * ps5::shell::kFrameWidth + x);
+            if (hue_class(frame[at]) == klass)
+                ++found;
+        }
+    }
+    return found;
+}
+
+void test_selected_label()
+{
+    using namespace ps5::shell;
+    Shell shell;
+    shell.load_catalog(R"([
+        {"id": "g0", "title": "RED GAME"}, {"id": "g1", "title": "GREEN GAME"},
+        {"id": "g2", "title": "BLUE GAME"}, {"id": "g3", "title": "YELLOW GAME"},
+        {"id": "g4", "title": "PURPLE GAME"}
+    ])");
+    // Strong solid covers, one hue per game. The selected card (g0, slot 0)
+    // uses a deliberately non-square bitmap so the cover-crop mapping is
+    // exercised on the card that reads at 1.12x.
+    const Pixel hues[5] = {pack(220, 30, 30), pack(30, 200, 40), pack(40, 60, 220),
+                           pack(220, 200, 30), pack(160, 40, 200)};
+    std::array<std::vector<Pixel>, 5> art{};
+    art[0].assign(64 * 16, hues[0]);
+    for (int index = 1; index < 5; ++index)
+        art[static_cast<std::size_t>(index)].assign(16 * 64, hues[index]);
+    shell.set_cover(0, Bitmap{64, 16, art[0].data()});
+    for (int index = 1; index < 5; ++index)
+        shell.set_cover(index,
+                        Bitmap{16, 64, art[static_cast<std::size_t>(index)].data()});
+    for (int tick = 0; tick < 60; ++tick)
+        shell.advance(1.0 / 60.0);
+    CHECK(ps5::coverflow::is_settled(shell.nav()));
+
+    // Where each card's label sits at rest: slot * 34.06 mm projected through
+    // the shell camera (6480 focal, 900 mm eye). g0 slot 0 (centre), g1 +1,
+    // g2 +2, g3 -2, g4 -1.
+    const int boxes[5][4] = {
+        {880, 470, 1040, 650},  {1123, 480, 1283, 640}, {1363, 480, 1523, 640},
+        {397, 480, 557, 640},   {637, 480, 797, 640},
+    };
+
+    begin("selected-card-keeps-its-label-while-idle");
+    // The console defect: once the shell idles, only the selected cartridge
+    // turned (a spin applied through its closeness) and spent most of each
+    // revolution showing its blank grey back while the four neighbours kept
+    // their stickers. The label must stay up at every idle frame, checked
+    // across a full revolution of the old turntable (it was 45 deg/s).
+    std::vector<Pixel> frame(static_cast<std::size_t>(kFrameWidth) * kFrameHeight);
+    const int sample_seconds[6] = {0, 1, 2, 3, 5, 8};
+    int elapsed = 0;
+    for (int second : sample_seconds)
+    {
+        for (int tick = elapsed * 60; tick < second * 60; ++tick)
+            shell.advance(1.0 / 60.0);
+        elapsed = second;
+        shell.render(frame);
+        for (int index = 0; index < 5; ++index)
+        {
+            const int *box = boxes[index];
+            CHECK(count_hue(frame, box[0], box[1], box[2], box[3], index) > 500);
+        }
+    }
+
+    begin("label-band-shows-the-title-strip");
+    // The sticker's title band samples the pre-rendered title strip in its
+    // own pixel grid: paper tone with the title in dark ink, never a black
+    // strip where the lookup missed the texture.
+    shell.render(frame);
+    int paper = 0;
+    int ink = 0;
+    for (int y = 448; y < 474; ++y)
+    {
+        for (int x = 860; x < 1060; ++x)
+        {
+            const Pixel pixel = frame[static_cast<std::size_t>(y * kFrameWidth + x)];
+            const int red = static_cast<int>(pixel & 0xffu);
+            const int green = static_cast<int>((pixel >> 8) & 0xffu);
+            const int blue = static_cast<int>((pixel >> 16) & 0xffu);
+            if (red > 150 && green > 150 && blue > 150)
+                ++paper;
+            else if (red < 45 && green < 45 && blue < 45)
+                ++ink;
+        }
+    }
+    CHECK(paper > 1000);
+    CHECK(ink > 100);
+}
+
 void run_shell_tests()
 {
     test_catalog();
     test_state_machine();
+    test_selected_label();
     test_art_decode();
 }
 

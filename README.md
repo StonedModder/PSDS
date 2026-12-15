@@ -68,4 +68,4 @@ Full map: [docs/REPO-LAYOUT.md](docs/REPO-LAYOUT.md). Boundaries: [docs/ARCHITEC
 
 ## License
 
-Undecided. Nothing has been released. See [wiki/42-Release.md](wiki/42-Release.md).
+GPL-3.0-or-later (see [LICENSE](LICENSE)). Pinned third-party components and their terms: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). No software has been released yet; `uv run python -m tools.release_check` gates any distribution. See [wiki/42-Release.md](wiki/42-Release.md).

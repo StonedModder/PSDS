@@ -12,6 +12,7 @@ Status meanings (strict): **implemented** = working code verified by a passing t
 - `tests/native/test_wup_transport.cpp` (compiled standalone against `ps5-baseline/native/wup_transport.cpp`) → **all vectors match the Python reference**.
 - `tests/native/test_png_writer.cpp` (against `ps5-baseline/src/devloop_capture.cpp`) → frame writer round-trips a known picture.
 - `python3 tools/check_baseline.py /var/home/ps5/ps5-baseline` → `FAIL checkout: wrong checkout pin 07f44ac…` — correct behavior: the checker accepts only the pristine template pin `6772f104…`, and the PSDS-modified baseline is intentionally ahead of it.
+- This slice (builder/compat/release tooling): `uv run pytest tests/webui/test_jobs_real.py tests/release/` → **47 passed, 21 subtests passed** (real job pipeline with a tiny fake builder script, compatibility reporting, release gates). `uv run python -m tools.release_check` → all gates PASS (`147 tracked files clean; private/ untracked`). Whole tree minus the two in-flight parallel slices: `uv run pytest tests/ --ignore=tests/play --ignore=tests/rooms` → **376 passed, 105 subtests passed**; the excluded `tests/play` (6 failures) and `tests/rooms` (2 failures) are unfinished work in untracked trees (`play/`, `rooms/`, `runtime/`, `graphics/`) added after this audit began and outside this slice.
 - All other verdicts come from reading the code. Absence claims come from repo-wide searches (recompiler, shader, room/UDS, x264/h264/aac, extdata, Mii, Circle Pad Pro, manifest — all empty).
 
 Cross-repo caveat: where a row cites `ps5-baseline/…`, the implementation lives in the sibling checkout `/var/home/ps5/ps5-baseline` (the PS5 title template this repo builds and tests against) and is proven here only by this repo's host tests. That code is not in this repository and not on the public PSDS repo.
@@ -24,11 +25,11 @@ The tree changed while this audit ran: work-in-progress was committed and pushed
 
 End-to-end use is: pick a game → build a title → run it on PS5 → play on two screens with the GamePad → save. The blockers below are ordered by where that chain hits them.
 
-### 1. The builder never builds anything — the job runner is an explicit stub
+### 1. The builder verifies images but builds nothing — no packaging stage exists
 
-`webui/jobs.py:85` prints `stub: prepare / stub: recomp / stub: verified` — it is documented as a "Host-only stub: no console, no recompiler". No build, packaging, export or transfer code exists, so nothing downstream can be produced.
+`webui/jobs.py:207` is now a real job pipeline: it runs `builder/cli.py` (preflight) on a supplied game folder, streams the builder's log lines to the job log API, cancels with a process-group kill (partial log preserved) and marks a job verified only when preflight returns `ok` with a verified image (`tests/webui/test_jobs_real.py`, 9 tests, including a real `builder.cli` run). But the builder has no recompile, packaging, export or transfer code, so nothing downstream can be produced.
 
-Missing: D01, D04, D05, D06, D07, D09, M01, M02, M03, M04, M05, M06, M07, M09, M10, M11, B02, B06, B07, B08, B11, B12, B13, F01, F02, F04, F05, F06, F07, T04, T05, T06.
+Missing: D01, D04, D05, D06, D07, D09, M01, M02, M03, M04, M05, M06, M07, M09, M10, M11, B02, B06, B07, B08, B11, B12, B13, F01, F02, F04, F05, F06, F07, T04, T05.
 
 ### 2. No 3DS recompiler or guest runtime at all
 
@@ -60,17 +61,17 @@ No room, UDS, Download Play or socket-client code anywhere in the tree.
 
 Missing: N01, N02, N03, N04, N05, N06, N07, N08, N09, N10, N11, N12, N13.
 
-### 7. No compatibility reporting
+### 7. Compatibility reporting exists; the library surface is not tested
 
-No result store keyed by program/region/revision/setup, no play reports, no moderation.
+Per-game results keyed by program/region/revision/setup (and update, add-on set, mod order, runtime, renderer, GamePad mode), separate hardware tables with never a combined score, play reports with preview/redaction/consent, moderation and the feature-combination matrix are implemented in `tools/compat_report.py` with `tests/release/test_compat_report.py` (16 tests).
 
-Missing: U01, U03, U04, U05.
+Missing: U02 (library badges, search, filters, offline and stale-refresh behavior).
 
-### 8. Release gates missing
+### 8. Release gates partly in place
 
-No project license, version separation, issue template or publication checklist in ps5-3ds.
+A GPL-3.0-or-later `LICENSE`, `THIRD_PARTY_NOTICES.md` for every pinned upstream and a distribution audit (`tools/release_check.py`: license, no game data/keys, reproducible build instructions, third-party notices, archive scan) all exist and are tested (`tests/release/test_release_check.py`, 22 tests). Version separation, a public issue template and a publication checklist do not exist.
 
-Missing: Z02, Z05, Z07, Z08.
+Missing: Z05, Z07, Z08.
 
 ### 9. Tooling and QA gaps
 
@@ -118,7 +119,7 @@ Missing: H03, H04, H05, H06, H07, H08, H09, H10, L01, L02, L03, L04, L05, L06, L
 | --- | --- | --- | --- |
 | B01 | partial | webui/__main__.py:15; tests/webui/test_coverflow.py:81 test_root_serves_coverflow_page | Setup flow, safe mode, Windows/Linux account test. |
 | B02 | absent | no setup/settings/recovery code (repo-wide search) | Setup wizard, folder memory, settings reset, safe-mode draw. |
-| B03 | partial | builder/preflight.py:179 _inspect (NCSD/NCCH/CIA/3DSX by content); webui/jobs.py:111 one-level glob | Drop/scan UI, two-level scan, .app, skip demos/unreadable. |
+| B03 | partial | builder/preflight.py:179 _inspect (NCSD/NCCH/CIA/3DSX by content); webui/jobs.py:158 one-level glob | Drop/scan UI, two-level scan, .app, skip demos/unreadable. |
 | B04 | partial | builder/smdh.py:133 read_smdh, :214 describe (title/publisher/icon only) | Read region and program ID; reject broken headers cleanly. |
 | B05 | partial | builder/preflight.py:224 inspect_game; tests/builder/test_preflight.py:341 test_never_writes_or_leaks | Distinguish encrypted vs clear inputs; refusal copy. |
 | B06 | absent | no system-archive/font/Mii code | Local discovery of archives/fonts/Mii/language data. |
@@ -141,15 +142,15 @@ Missing: H03, H04, H05, H06, H07, H08, H09, H10, L01, L02, L03, L04, L05, L06, L
 | M10 | absent | no startup-sound code | Preview/replace/clear boot sound; silence when disabled. |
 | M11 | absent | no in-game menu style config | Per-title menu style/shortcut/controls; VC-mode decision. |
 | D01 | absent | no destination picker | Folder/removable destination checks (space, perms, names). |
-| D02 | partial | webui/jobs.py:100 JobManager; tests/webui/test_jobs.py:36 | Real build runner — jobs.py:85 is an explicit stub. |
-| D03 | partial | webui/jobs.py:111 start (caps/prune); tests/webui/test_jobs.py:87 | Per-game option snapshots, destinations, close-while-active. |
+| D02 | partial | webui/jobs.py:207 _run_builder (real builder.cli pipeline: streamed log lines, process-group cancel, verified only on preflight ok+verified); tests/webui/test_jobs_real.py (9 tests) | A verified output folder — the builder verifies images but packages nothing yet (D05, D06, D07). |
+| D03 | partial | webui/jobs.py:158 start (caps/prune, supplied game folder); tests/webui/test_jobs.py:87 | Per-game option snapshots, destinations, close-while-active. |
 | D04 | absent | jobs pruned to 8 (webui/limits.py:21 MAX_JOBS) | 40-entry history, last/last-success per destination. |
 | D05 | absent | no incremental build code | Full + code-only/shader-only rebuilds vs base manifest. |
 | D06 | absent | no base/shader contract checks | Contract rejection + rollback of art/save identity. |
 | D07 | absent | no export/transfer code (webui/console.py:81 only launches/grabs) | Local export, PS5 discovery, transfer, per-file verify. |
 | D08 | partial | tests/webui/test_jobs.py:74/:87 (cancel; cleanup gated on verified) | Transfer failure tests: bad link, low space, verify fail. |
 | D09 | absent | no self-update code | Builder update flow separate from game updates. |
-| D10 | partial | builder/cli.py:20 shares builder.preflight with webui/upload.py (tests/webui/test_upload.py:65) | Same build path and outcomes from CLI and UI. |
+| D10 | implemented | webui/jobs.py:207 runs builder.cli as the one shared build path; tests/webui/test_jobs_real.py compares the UI job outcome with a direct builder.cli run on the same inputs (both reject a bad image with 'invalid image' and verify the same image) | — |
 
 ### Recompiler and runtime (wiki/21-Recompiler.md)
 
@@ -157,15 +158,15 @@ Missing: H03, H04, H05, H06, H07, H08, H09, H10, L01, L02, L03, L04, L05, L06, L
 | --- | --- | --- | --- |
 | C01 | partial | fixtures/two_screens/scene.cpp:16 draw, :25 touch, :42 audio meter; tests/host/test_fixture.py:45 test_steps | Real 3DS build of the test program, saved counter, guest trace. |
 | C02 | partial | builder/preflight.py:140 _cxi, :128 _regions; tests/builder/test_preflight.py:145 | RomFS, overlays, system archives; missing/truncated cases. |
-| C03 | absent | no recompiler code — webui/jobs.py:85 stub says 'no recompiler' | Update/mod application and Download Play child selection. |
-| C04 | absent | no recompiler code — webui/jobs.py:85 stub says 'no recompiler' | ARM/Thumb/Thumb-2 decoder with flag/VFP/unaligned tests. |
-| C05 | absent | no recompiler code — webui/jobs.py:85 stub says 'no recompiler' | Control-flow discovery; record unresolved targets. |
-| C06 | absent | no recompiler code — webui/jobs.py:85 stub says 'no recompiler' | C codegen with dispatcher returns and register sync. |
-| C07 | absent | no recompiler code — webui/jobs.py:85 stub says 'no recompiler' | CRO module load/relocate/unload handling. |
-| C08 | absent | no recompiler code — webui/jobs.py:85 stub says 'no recompiler' | Headless discovery runs with repeatable input. |
-| C09 | absent | no recompiler code — webui/jobs.py:85 stub says 'no recompiler' | AOT completeness proof; clean stop on unresolved jump. |
-| C10 | absent | no recompiler code — webui/jobs.py:85 stub says 'no recompiler' | x86-64 compile/link of generated code; FP/alias checks. |
-| C11 | absent | no recompiler code — webui/jobs.py:85 stub says 'no recompiler' | Object size/link/startup measurements; safe chunk reuse. |
+| C03 | absent | no recompiler code (repo-wide search) | Update/mod application and Download Play child selection. |
+| C04 | absent | no recompiler code (repo-wide search) | ARM/Thumb/Thumb-2 decoder with flag/VFP/unaligned tests. |
+| C05 | absent | no recompiler code (repo-wide search) | Control-flow discovery; record unresolved targets. |
+| C06 | absent | no recompiler code (repo-wide search) | C codegen with dispatcher returns and register sync. |
+| C07 | absent | no recompiler code (repo-wide search) | CRO module load/relocate/unload handling. |
+| C08 | absent | no recompiler code (repo-wide search) | Headless discovery runs with repeatable input. |
+| C09 | absent | no recompiler code (repo-wide search) | AOT completeness proof; clean stop on unresolved jump. |
+| C10 | absent | no recompiler code (repo-wide search) | x86-64 compile/link of generated code; FP/alias checks. |
+| C11 | absent | no recompiler code (repo-wide search) | Object size/link/startup measurements; safe chunk reuse. |
 | K01 | absent | no guest memory model (repo-wide search) | 32-bit guest address space: bounds, guards, aliases. |
 | K02 | absent | no guest scheduler | Thread create/priority/join/exit semantics. |
 | K03 | absent | no SVC/IPC layer | SVC dispatch, sessions, IPC buffers, bad-pointer rejection. |
@@ -255,12 +256,12 @@ Missing: H03, H04, H05, H06, H07, H08, H09, H10, L01, L02, L03, L04, L05, L06, L
 
 | ID | Status | Evidence | What closes it |
 | --- | --- | --- | --- |
-| T01 | partial | builder/cli.py:20 + webui jobs share builder.preflight; tests/webui/test_jobs.py:87 cancel | Version/credits/config validation; a real build engine. |
+| T01 | partial | one local build engine shared by UI and CLI: webui/jobs.py:207 invokes builder.cli; exit codes, streamed logs and cancellation proven in tests/webui/test_jobs_real.py | Version and credits validation; a build engine past preflight (F01, D05). |
 | T02 | partial | tools/check_baseline.py:10 PIN, :75 digests; Makefile `uv sync --frozen` | Clean offline build evidence for this project itself. |
 | T03 | partial | webui/limits.py:17/:21 MAX_TRANSFERS/MAX_JOBS; tests/webui/test_jobs.py | Work-folder, disk-limit, interrupted-object-write tests. |
 | T04 | absent | no manifest code (repo grep: manifest) | Build manifest verified against packaged files/inputs. |
 | T05 | absent | no platform-separated test reporting | Per-platform reports; Unicode path and cert-store checks. |
-| T06 | absent | .gitignore hygiene + tests/builder/test_preflight.py:341 only | Packaging allowlist and negative marker audit. |
+| T06 | partial | tools/release_check.py:123 check_no_game_data (git ls-files + tree scan, private/ must stay untracked) and :215 check_archive; disposable-marker negatives in tests/release/test_release_check.py (12 markers per category run) | An explicit packaging allowlist (the audit is a category denylist) and name markers for generated game code and original artwork. |
 | T07 | partial | builder/smdh.py:214 describe; tests/webui/test_upload.py:65 commit gate | Startup art/audio, version, export-path checks before transfer. |
 | Q01 | partial | debugger/station.py:127 run_scenario; tests/debug/test_stdio.py:80 | CPU traces, missing-target reports, module discovery. |
 | Q02 | absent | no shader tooling | Extraction, disassembly, state catalogs, compile reports. |
@@ -378,29 +379,29 @@ Missing: H03, H04, H05, H06, H07, H08, H09, H10, L01, L02, L03, L04, L05, L06, L
 
 | ID | Status | Evidence | What closes it |
 | --- | --- | --- | --- |
-| U01 | absent | no compatibility record store | Result records keyed by program/region/revision/setup. |
+| U01 | implemented | tools/compat_report.py:122 validate_records — one result per program/region/revision/update/add-on set/mod order/runtime/renderer/GamePad mode/setup; tests/release/test_compat_report.py SeparationTests | — |
 | U02 | partial | webui/library.py:160 (title sort, malformed-catalog fallback); tests/webui/test_coverflow.py:257/:308 | Badges, search, filters; PS5-only results. |
-| U03 | absent | no play-report flow | Consent-gated play report with preview and redaction. |
-| U04 | absent | no moderation/publishing flow | Report moderation linked to exact builds. |
-| U05 | absent | no combination test matrix | Record per-feature test combinations and gaps. |
+| U03 | implemented | tools/compat_report.py:235 build_play_report (tested scene + problem), :251 preview_play_report (every field), :203 redact_play_report (paths, digests, dump names, key material, private fields), :267 send_play_report (consent required); tests/release/test_compat_report.py PlayReportTests | — |
+| U04 | implemented | tools/compat_report.py:290 moderate_report (conflicting/outdated/reject), :278 link_regression (exact build + reproducible steps), publish gated on has_private_data (never private game files or logs); tests/release/test_compat_report.py ModerationTests | — |
+| U05 | implemented | tools/compat_report.py:143 render_report feature table (ordinary play, touch, motion, mic, camera, NFC, multiplayer recorded separately) plus the 'Still untested' section; tests/release/test_compat_report.py FeatureMatrixTests | — |
 
 ### Open-source release (wiki/42-Release.md)
 
 | ID | Status | Evidence | What closes it |
 | --- | --- | --- | --- |
-| Z01 | partial | pins in wiki/06-Source-Index.md:20-21 and tools/check_baseline.py:75 digests | Per-component license/redistribution record. |
-| Z02 | absent | no LICENSE or THIRD_PARTY_NOTICES in ps5-3ds tree | Select a license; ship texts, notices and build scripts. |
-| Z03 | partial | .gitignore (keys/dumps/saves); nothing private tracked; a real dump still sits in private/dumps/ | Explicit file allowlist gate; keep dumps out of the tree. |
-| Z04 | partial | tests/host/test_fixture.py:19 builds fixture from a clean temp build; tools/check_baseline.py:105 check_artifacts | Fresh-checkout release build, archive scan, checksums. |
+| Z01 | implemented | THIRD_PARTY_NOTICES.md records authors, repository, pinned revision, changes, license, build recipe, binary source and redistribution decision for all 10 pins; tools/release_check.py:39 PINS + :195 check_third_party re-verify against wiki/06-Source-Index.md and tools/check_baseline.py pins; tests/release/test_release_check.py | — |
+| Z02 | implemented | LICENSE (verbatim GPL-3.0 at the root, designated GPL-3.0-or-later in README.md) and THIRD_PARTY_NOTICES.md; tools/release_check.py:105 check_license + :195 check_third_party; tests/release/test_release_check.py. Nothing third-party is shipped, so no shipped-dependency build scripts are owed. | — |
+| Z03 | partial | tools/release_check.py:123 check_no_game_data rejects games, saves, keys and firmware across git ls-files and the tree, and fails on any tracked private/ file (tests/release/test_release_check.py, 12 disposable markers) | An explicit file allowlist (the gate is a category denylist) and moving the dump out of the tree — it stays local and untracked in private/dumps/. |
+| Z04 | partial | tests/host/test_fixture.py:19 clean temp build; tools/check_baseline.py:105 check_artifacts; tools/release_check.py:215 check_archive (archive scan + SHA256SUMS verify; tests/release/test_release_check.py) | A fresh-checkout release build from the documented public inputs. |
 | Z05 | absent | no version separation/update flow | Separate versions; install/repair/upgrade/removal/export tests. |
 | Z06 | partial | README.md (setup, honest status); CONTRIBUTING.md separate | Controls, known-limits, recovery help; original art. |
 | Z07 | absent | no .github/ issue template in tree | Public issue template with privacy warnings. |
-| Z08 | absent | no publication checklist/tooling | Publication approval + post-release checksum verification. |
+| Z08 | partial | tools/release_check.py:215 check_archive verifies archive contents and download checksums | A publication checklist and separate approval step; keep unpublished tests off the compatibility page. |
 
 ## Counts
 
-- **implemented: 11** · **partial: 76** · **absent: 159** · total IDs: 246
+- **implemented: 18** · **partial: 76** · **absent: 152** · total IDs: 246
 
-Implemented IDs: F03, J01, DB01, DB02, DB03, DB04, DB05, DB06, DB07, DB08, DB12.
+Implemented IDs: DB01, DB02, DB03, DB04, DB05, DB06, DB07, DB08, DB12, D10, F03, J01, U01, U03, U04, U05, Z01, Z02.
 
 Per `wiki/01-Open-Items.md`: these are functional tasks, device dependencies, release checks and source reviews with different meanings — the combined count is not a compatibility rating.

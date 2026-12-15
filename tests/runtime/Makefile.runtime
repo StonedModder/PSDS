@@ -1,0 +1,47 @@
+# ps5-3ds - build and run the PSDS guest OS service layer host tests.
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+#   make -C tests/runtime -f Makefile.runtime run
+#
+# Compiles the shipping runtime/ sources (kernel SVC table, service
+# dispatch, IPC marshalling, virtual filesystem, MMIO map, trace log)
+# against the host tests. Everything runs in memory: fake guest address
+# space, in-memory mounts, fake threads.
+
+OUT ?= ../../build/host
+RUNTIME := ../../runtime
+CXX ?= c++
+CXXFLAGS ?= -O2
+
+RUNTIME_SOURCES := \
+	$(RUNTIME)/trace.cpp \
+	$(RUNTIME)/ipc.cpp \
+	$(RUNTIME)/fs.cpp \
+	$(RUNTIME)/mmio.cpp \
+	$(RUNTIME)/services.cpp \
+	$(RUNTIME)/kernel.cpp
+
+TEST_SOURCES := \
+	test_main.cpp \
+	test_trace.cpp \
+	test_ipc.cpp \
+	test_fs.cpp \
+	test_mmio.cpp \
+	test_services.cpp \
+	test_kernel.cpp \
+	test_concurrency.cpp
+
+HEADERS := $(wildcard $(RUNTIME)/*.hpp) harness.hpp guest_fixture.hpp
+
+$(OUT)/runtime-tests: $(RUNTIME_SOURCES) $(TEST_SOURCES) $(HEADERS) Makefile.runtime
+	mkdir -p "$(OUT)"
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -std=c++20 -Wall -Wextra -Wpedantic -Werror \
+		-pthread -I"$(RUNTIME)" -I. $(RUNTIME_SOURCES) $(TEST_SOURCES) \
+		$(LDFLAGS) -o "$@"
+
+.PHONY: run clean
+run: $(OUT)/runtime-tests
+	"$(OUT)/runtime-tests"
+
+clean:
+	rm -f "$(OUT)/runtime-tests"

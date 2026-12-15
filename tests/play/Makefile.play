@@ -1,0 +1,19 @@
+# ps5-3ds - run the PSDS play-loop, input-routing and save host tests.
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+#   make -C tests/play -f Makefile.play run
+#
+# Pure-Python host tests (no console, no recompiler). They prove the 59.83 Hz
+# frame schedule and fast-forward, the PS5 pad / Wii U GamePad routing onto
+# the 3DS HID shared page, save recovery after a title-id change with
+# corruption repair, and snapshot mid-loop resume to an identical state.
+
+UV ?= uv
+PYTHON := $(UV) run --frozen --group dev python
+
+.PHONY: run lint
+run:
+	$(PYTHON) -m pytest -q
+
+lint:
+	$(UV) run --frozen --group dev ruff check ../../play ../../tests/play
