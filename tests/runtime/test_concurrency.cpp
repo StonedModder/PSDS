@@ -97,7 +97,7 @@ TEST("fake threads sending through the kernel share one request queue",
     fixture::GuestFixture f;
     Kernel &kernel = f.os.kernel();
     u32 session = 0;
-    CHECK(kernel.connect_to_port("ptm:u", session) == OK);
+    CHECK(kernel.connect_to_port("srv:", session) == OK);
 
     std::atomic<int> done{0};
     for (int t = 0; t < 4; ++t)

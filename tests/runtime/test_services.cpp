@@ -325,12 +325,28 @@ TEST("GTS/PTM time, battery and shell state", ptm_time_battery)
 
     CHECK(f.dispatch(session, 0x0007, {}, none).words[0] == 5);
     CHECK(f.dispatch(session, 0x0006, {}, none).words[0] == 1);
-    const auto time = f.dispatch(session, 0x0002, {}, none);
+
+    // Time queries live on ptm:gets (published 0x0401 GetSystemTime) and
+    // ptm:sets (0x0001 SetSystemTime). The old PROVISIONAL 0x0002/0x0003
+    // slots are the ptm:u SetRtcAlarm/GetRtcAlarm commands.
+    auto gets = f.connect("ptm:gets");
+    const auto time = f.dispatch(gets, 0x0401, {}, none);
     CHECK(time.word64(0) == 1700000000ull);
 
-    // The "gts" alias reaches the same service.
+    auto sets = f.connect("ptm:sets");
+    CHECK(f.dispatch(sets, 0x0001, {2000000000u, 0}, none).error == OK);
+    CHECK(f.dispatch(gets, 0x0401, {}, none).word64(0) == 2000000000ull);
+    // ptm:sets carries SetSystemTime and nothing else.
+    CHECK(f.dispatch(sets, 0x0007, {}, none).error == err::invalid_command);
+
+    // The rtc alarm pair round-trips on ptm:u.
+    CHECK(f.dispatch(session, 0x0002, {42, 0}, none).error == OK);
+    CHECK(f.dispatch(session, 0x0003, {}, none).word64(0) == 42);
+
+    // The "gts" alias reaches the same shared state.
     auto gts = f.connect("gts");
     CHECK(f.dispatch(gts, 0x0007, {}, none).words[0] == 5);
+    CHECK(f.dispatch(gts, 0x0401, {}, none).word64(0) == 2000000000ull);
 }
 
 TEST("SOC sockets talk over the in-memory loopback", soc_loopback)

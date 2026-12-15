@@ -1,0 +1,48 @@
+# ps5-3ds - build and run the PSDS CP15 / MMU / VFP host tests.
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+#   make -C tests/recompiler -f Makefile.cp15 run
+#
+# Compiles test_cp15.cpp and test_vfp.cpp against the shipping modules in
+# <repo>/recompiler: the CP15 system-control coprocessor + ARMv6
+# short-descriptor MMU walk (cp15.cpp), the VFPv3-D16 model (vfp.cpp) and the
+# existing decoder/IR/memory/interpreter they hook into. C++17, no exceptions.
+
+OUT ?= ../../build/host
+RECOMPILER := ../../recompiler
+CXX ?= c++
+CXXFLAGS ?= -O2
+COMMON_SOURCES := \
+	$(RECOMPILER)/ir.cpp \
+	$(RECOMPILER)/decode.cpp \
+	$(RECOMPILER)/mem.cpp \
+	$(RECOMPILER)/trace.cpp \
+	$(RECOMPILER)/interp.cpp \
+	$(RECOMPILER)/cp15.cpp \
+	$(RECOMPILER)/vfp.cpp
+HEADERS := $(RECOMPILER)/ir.h $(RECOMPILER)/decode.h $(RECOMPILER)/mem.h \
+	$(RECOMPILER)/trace.h $(RECOMPILER)/interp.h \
+	$(RECOMPILER)/cp15.hpp $(RECOMPILER)/vfp.hpp \
+	guest_programs.inc vfp_expected.inc
+
+CP15_SOURCES := test_cp15.cpp $(COMMON_SOURCES)
+VFP_SOURCES := test_vfp.cpp $(COMMON_SOURCES)
+
+CXXFLAGS_FULL := $(CPPFLAGS) $(CXXFLAGS) -std=c++17 -fno-exceptions -Wall -Wextra \
+	-Wpedantic -Werror -I"$(RECOMPILER)"
+
+$(OUT)/cp15-tests: $(CP15_SOURCES) $(HEADERS) Makefile.cp15
+	mkdir -p "$(OUT)"
+	$(CXX) $(CXXFLAGS_FULL) $(CP15_SOURCES) $(LDFLAGS) -o "$@"
+
+$(OUT)/vfp-tests: $(VFP_SOURCES) $(HEADERS) Makefile.cp15
+	mkdir -p "$(OUT)"
+	$(CXX) $(CXXFLAGS_FULL) $(VFP_SOURCES) $(LDFLAGS) -o "$@"
+
+.PHONY: run clean
+run: $(OUT)/cp15-tests $(OUT)/vfp-tests
+	"$(OUT)/cp15-tests"
+	"$(OUT)/vfp-tests"
+
+clean:
+	rm -f "$(OUT)/cp15-tests" "$(OUT)/vfp-tests"

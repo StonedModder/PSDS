@@ -2,13 +2,14 @@
 
 Builds tests/graphics/test_*.cpp together with the shipping modules in
 <repo>/graphics (the PICA200 command processor, the vertex shader
-interpreter, the texture decoders and the 32 kHz PCM voice mixer) and runs
-them. The C++ binaries print one line per test and pin pass counts plus
-the required behaviours: display-list command decoding with float1.7.16
-uniform packing, hand-assembled shader execution (arithmetic, CMP/IFC
-conditionals, LOOP with aL, CALL/return), golden texture decodes for every
-shipped format including ETC1 block tables, and numeric PCM mixing with
-volume, pan and pitch.
+interpreter, the texture decoders, the 32 kHz PCM voice mixer and the GSP
+frame path) and runs them. The C++ binaries print one line per test and pin
+pass counts plus the required behaviours: display-list command decoding with
+float1.7.16 uniform packing, hand-assembled shader execution (arithmetic,
+CMP/IFC conditionals, LOOP with aL, CALL/return), golden texture decodes for
+every shipped format including ETC1 block tables, numeric PCM mixing with
+volume, pan and pitch, and the GSP flip path (GX command queue, interrupt
+relay, framebuffer swap, first guest frame).
 """
 
 import subprocess
@@ -23,6 +24,8 @@ EXPECTED_COUNTS = {
     'shader-interpreter-tests': 24,
     'texture-decode-tests': 12,
     'pcm-mix-tests': 11,
+    'frame-tests': 22,
+    'first-frame-tests': 3,
 }
 
 REQUIRED_TESTS = [
@@ -86,6 +89,31 @@ REQUIRED_TESTS = [
     'looping-wraps-in-the-loop-region',
     'voices-deactivate-at-end-of-data',
     'four-voices-with-distinct-pans',
+    'gx-command-word-format-round-trips',
+    'gx-queue-keeps-framebuffer-flush-then-display-transfer-in-order',
+    'gx-queue-entry-bytes-match-the-shared-memory-layout',
+    'gx-queue-wraparound-preserves-fifo-order',
+    'gx-queue-full-rejects-new-commands-and-keeps-pending',
+    'gx-queue-retail-header-accounting',
+    'gx-queue-stop-after-and-halt-flag-gate-processing',
+    'gx-flush-cache-regions-requires-rights-and-records-buffers',
+    'gx-errors-stop-the-run-and-unknown-ids-fail',
+    'interrupt-queue-shared-memory-layout',
+    'interrupt-masks-filter-per-client',
+    'interrupt-routing-vblank-to-all-others-to-rights-holder',
+    'interrupt-wakeups-set-on-queued-and-missed-events',
+    'interrupt-overflow-uses-the-documented-counters',
+    'interrupt-drain-wraps-the-52-entry-list',
+    'setbufferswap-validates-every-parameter',
+    'swap-happens-on-the-next-vblank',
+    'double-buffered-regions-swap-presentation',
+    'presented-frame-reads-back-as-rgba8',
+    'color-format-conversion-round-trips',
+    'display-transfer-converts-flips-and-tiles',
+    'solid-triangle-rasterises-with-exact-colours',
+    'pica-display-list-produces-the-vertex-stream',
+    'first-guest-frame-presents-through-the-gsp-flip-path',
+    'second-guest-frame-flips-to-the-other-buffer',
 ]
 
 

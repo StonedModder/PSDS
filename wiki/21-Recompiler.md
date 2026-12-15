@@ -35,6 +35,8 @@ Source paths: `builder/pipeline.py`, `tools/win/build3ds.py`, `third_party/3dsre
 - [ ] **C10** Compile and link the generated program for x86-64. Check little-endian loads, integer widths, aliasing and floating-point behavior without PowerPC assembly.
 - [ ] **C11** Measure object size, link time, memory and startup. Reuse chunks only when tools, headers, source, module tables, options and all code dependencies match.
 
+**Slice status (2026-12):** the codegen backend (`recompiler/codegen.{hpp,cpp}`, tests in `tests/recompiler/test_codegen.cpp`) covers the execution core of C05, C06, C09 and C10: basic-block discovery with unresolved-target recording, a phi-free SSA-ish LIR with explicit boundary moves, x86-64 emission into a caller-supplied buffer (SysV frame/alignment), an RX-after-emit (W^X) JIT harness and an emitted-code disassembly dump for path compare. JITed results are identical to the IR interpreter on all 52 guest programs. Still open per item: jump-table/data-pointer discovery (C05), C generation and ABI mode comparison (C06), CRO modules (C07), headless discovery runs (C08), link-time measurement (C11), and any coprocessor/VFP execution stays a runtime callout rather than jitted code.
+
 ## Memory and scheduling
 
 The reference uses a guest kernel, host scheduling and platform-specific memory policies.[12][61]

@@ -169,6 +169,8 @@ class ServiceManager
                           std::shared_ptr<Service> service);
     // Fails with err::service_not_found for unregistered names.
     std::shared_ptr<Session> connect(const std::string &name);
+    // The registered service object for a name (srv: GetServiceHandle).
+    std::shared_ptr<Service> lookup(const std::string &name) const;
     // Session for a service that exists only per handle (FS file sessions).
     std::shared_ptr<Session> open_session(std::shared_ptr<Service> service);
     void close_session(u64 session_id);
@@ -252,8 +254,8 @@ class AptService final : public Service
 };
 
 // GSP: framebuffer flipping, GPU register access (3dbrew "GSP Services").
-// ids follow the gsp::Gpu command table; 0x0016 AcquireRight is PROVISIONAL
-// (paired with the published 0x0017 ReleaseRight).
+// ids follow the gsp::Gpu command table, including the published 0x0015
+// TryAcquireRight / 0x0016 AcquireRight / 0x0017 ReleaseRight trio.
 class GspService final : public Service
 {
   public:
@@ -300,9 +302,10 @@ class HidService final : public Service
     std::mutex mutex_;
 };
 
-// FS: archives, files and the per-file pseudo-service (3dbrew
-// "Filesystem services"). File command ids 0x0802-0x0809 are the published
-// FSFile table entries; CloseArchive 0x080E is PROVISIONAL.
+// FS: archives, files, directories and the per-file / per-directory
+// pseudo-services (3dbrew "Filesystem services"). Command ids follow the
+// published FS:USER / file / directory tables; CloseArchive 0x080E is the
+// published 0x080E0080 header (verified).
 class FsService final : public Service
 {
   public:
@@ -326,7 +329,6 @@ class FileService final : public Service
     // Called right after the kernel mints the session handle this file is
     // reached through (FS:OpenFile / FS:OpenFileDirectly).
     void bind_session(u32 handle) { session_handle_ = handle; }
-
     const char *name() const override { return "fs:file"; }
     const std::vector<CmdSpec> &commands() const override;
     Result dispatch(const IpcRequest &request, IpcResponse &response) override;
@@ -337,30 +339,110 @@ class FileService final : public Service
     u32 session_handle_{0};
 };
 
-// GTS/PTM: time and battery. The retail shape is ptm:u (battery, shell)
-// and ptm:gets/time queries; "gts" is the alias the gap list uses for this
-// group. Command ids 0x0001/0x0004/0x0006/0x0007 follow 3dbrew
-// "PTM Services"; Get/SetSystemTime 0x0002/0x0003 are PROVISIONAL.
+// Per-open-directory command surface (3dbrew directory session table:
+// Read 0x0801, Close 0x0802, Set/GetPriority 0x0803/0x0804). Read returns
+// retail 0x228-byte DirectoryEntry blobs.
+class DirectoryService final : public Service
+{
+  public:
+    DirectoryService(ServiceHost host, u64 dir) : host_(host), dir_(dir) {}
+
+    void bind_session(u32 handle) { session_handle_ = handle; }
+    const char *name() const override { return "fs:dir"; }
+    const std::vector<CmdSpec> &commands() const override;
+    Result dispatch(const IpcRequest &request, IpcResponse &response) override;
+
+  private:
+    ServiceHost host_;
+    u64 dir_{0};
+    u32 session_handle_{0};
+};
+
+// srv: — the retail service manager port (3dbrew "Services", "Service
+// Manager Port \"srv:\""). Guests ConnectToPort("srv:"), RegisterClient,
+// then resolve services by name with GetServiceHandle; RegisterPort/
+// GetPort move arbitrary handles under a name. The command ids 0x0001-0x000E
+// are the published table.
+class SrvService final : public Service
+{
+  public:
+    SrvService(ServiceHost host, ServiceManager &manager)
+        : host_(host), manager_(manager)
+    {
+    }
+
+    const char *name() const override { return "srv:"; }
+    const std::vector<CmdSpec> &commands() const override;
+    Result dispatch(const IpcRequest &request, IpcResponse &response) override;
+
+    bool client_registered() const { return registered_; }
+
+  private:
+    ServiceHost host_;
+    ServiceManager &manager_;
+    bool registered_{false};
+    std::map<std::string, u32> ports_;
+    std::mutex mutex_;
+};
+
+// GTS/PTM: time and battery. The retail shape is ptm:u (battery, shell,
+// alarms), ptm:gets (common commands + 0x0401 GetSystemTime) and ptm:sets
+// (0x0001 SetSystemTime only) — 3dbrew "PTM Services". The three services
+// share one PtmState; the ids previously carried as PROVISIONAL 0x0002/
+// 0x0003 were the ptm:u SetRtcAlarm/GetRtcAlarm slots and are resolved.
+struct PtmState
+{
+    u32 battery{3}; // 0-5, the libctru range
+    bool shell_closed{false};
+    u64 time_seconds{0};
+    u64 rtc_alarm{0};
+    bool has_alarm{false};
+    std::mutex mutex;
+};
+using PtmStatePtr = std::shared_ptr<PtmState>;
+
 class TimeBatteryService final : public Service
 {
   public:
-    explicit TimeBatteryService(ServiceHost host) : host_(host) {}
+    TimeBatteryService(ServiceHost host, PtmStatePtr state)
+        : host_(host), state_(std::move(state))
+    {
+    }
 
     const char *name() const override { return "ptm:u"; }
     const std::vector<CmdSpec> &commands() const override;
     Result dispatch(const IpcRequest &request, IpcResponse &response) override;
 
-    void set_battery_level(u32 level) { battery_ = level; }
-    void set_shell_state(bool closed) { shell_closed_ = closed; }
-    void set_system_time(u64 seconds) { time_ = seconds; }
-    u32 battery_level() const { return battery_; }
+    void set_battery_level(u32 level);
+    void set_shell_state(bool closed);
+    void set_system_time(u64 seconds);
+    u32 battery_level() const;
 
   private:
     ServiceHost host_;
-    u32 battery_{3};
-    bool shell_closed_{false};
-    u64 time_{0};
-    std::mutex mutex_;
+    PtmStatePtr state_;
+};
+
+// ptm:gets / ptm:sets / gts alias (shared state with ptm:u).
+class PtMTimeService final : public Service
+{
+  public:
+    PtMTimeService(ServiceHost host, PtmStatePtr state, bool setter)
+        : host_(host), state_(std::move(state)), setter_(setter)
+    {
+    }
+
+    const char *name() const override
+    {
+        return setter_ ? "ptm:sets" : "ptm:gets";
+    }
+    const std::vector<CmdSpec> &commands() const override;
+    Result dispatch(const IpcRequest &request, IpcResponse &response) override;
+
+  private:
+    ServiceHost host_;
+    PtmStatePtr state_;
+    bool setter_{false};
 };
 
 // SOC: sockets over an in-memory loopback (3dbrew "Socket Services",

@@ -40,9 +40,10 @@ TEST("unknown SVC numbers return a defined error", svc_unknown_number)
     SvcCall call;
     CHECK(f.os.kernel().call_svc(0x77, call) == err::invalid_svc);
     CHECK(call.out[0] == err::invalid_svc);
-    // Known but absent calls (memory model slice) are defined too.
-    SvcCall control;
-    CHECK(f.os.kernel().call_svc(0x01, control) == err::unimplemented);
+    // Known but absent calls are defined too (SignalAndWait is stubbed on
+    // retail, 3dbrew "SVC").
+    SvcCall signal_and_wait;
+    CHECK(f.os.kernel().call_svc(0x26, signal_and_wait) == err::unimplemented);
 }
 
 TEST("ExitThread marks the thread exited and wakes joiners",
@@ -248,9 +249,15 @@ TEST("WaitSynchronizationN returns the lowest signaled index",
           OK);
     CHECK(index == 0);
 
-    // wait_all is defined as unimplemented, not a crash or a hang.
+    // wait_all succeeds only when every object is signalled at once; the
+    // all-wait index output stays -1 (PSDS-defined).
+    CHECK(kernel.clear_event(second) == OK);
     CHECK(kernel.wait_synchronization_n({first, second}, true, 0, index) ==
-          err::unimplemented);
+          err::timeout); // only `first` is signalled
+    CHECK(kernel.signal_event(second) == OK);
+    CHECK(kernel.wait_synchronization_n({first, second}, true, 0, index) ==
+          OK);
+    CHECK(index == -1);
 }
 
 TEST("closing a handle twice reports a defined error",
@@ -302,22 +309,55 @@ TEST("ConnectToPort and SendSyncRequest route through the SVC table",
     CHECK(kernel.create_thread(0x30, 0, 0, 0, 0, thread) == OK);
     CHECK(kernel.set_current_thread(thread) == OK);
 
+    // ConnectToPort resolves kernel ports: the service manager port is the
+    // one a title connects to.
     SvcCall connect;
-    connect.name = "ptm:u";
+    connect.name = "srv:";
     CHECK(kernel.call_svc(0x2D, connect) == OK);
-    const u32 session = static_cast<u32>(connect.out[1]);
-    CHECK(session != 0);
+    const u32 srv = static_cast<u32>(connect.out[1]);
+    CHECK(srv != 0);
+
+    // Service names are NOT ports any more: the shortcut is gone.
+    SvcCall shortcut;
+    shortcut.name = "ptm:u";
+    CHECK(kernel.call_svc(0x2D, shortcut) == err::service_not_found);
 
     SvcCall unknown;
     unknown.name = "nope:U";
     CHECK(kernel.call_svc(0x2D, unknown) == err::service_not_found);
 
+    // srv: RegisterClient + GetServiceHandle resolves "ptm:u" by name.
     std::vector<StaticSlot> none;
+    IpcBuffer setup;
+    setup.message = {ipc_header(0x0001, 0, 0)};
+    setup.source = &f.guest;
+    SvcCall setup_call;
+    setup_call.in[0] = srv;
+    setup_call.ipc = &setup;
+    CHECK(kernel.call_svc(0x32, setup_call) == OK);
+
+    std::vector<StaticSlot> name{{0, 8, {'p', 't', 'm', ':', 'u', 0, 0, 0}, 0}};
+    const std::vector<u32> get_service =
+        f.build(0x0005, {}, name);
+    IpcBuffer resolve;
+    resolve.message = get_service;
+    resolve.source = &f.guest;
+    SvcCall resolve_call;
+    resolve_call.in[0] = srv;
+    resolve_call.ipc = &resolve;
+    CHECK(kernel.call_svc(0x32, resolve_call) == OK);
+    const std::vector<u32> &reply = resolve.reply;
+    // Response: header, result, handle descriptor, handle.
+    CHECK(reply.size() == 4);
+    CHECK(reply[1] == OK);
+    const u32 ptm_session = reply[3];
+    CHECK(ptm_session != 0);
+
     IpcBuffer buffer;
     buffer.message = {ipc_header(0x0007, 0, 0)}; // GetBatteryLevel
     buffer.source = &f.guest;
     SvcCall send;
-    send.in[0] = session;
+    send.in[0] = ptm_session;
     send.ipc = &buffer;
     CHECK(kernel.call_svc(0x32, send) == OK);
     CHECK(buffer.reply.size() == 3); // header, result, battery

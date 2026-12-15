@@ -319,7 +319,14 @@ void Interpreter::step()
     }
     if (in.kind == Kind::Coproc)
     {
-        // Decoded for tracing; not modelled. See recompiler/README.md.
+        // Decoded for tracing. With a coprocessor hook attached (cp15/vfp via
+        // coproc_hook) and the condition passing, the instruction executes;
+        // otherwise it halts cleanly. See recompiler/README.md.
+        if (coproc_hook_ && cond_pass(in.cond, cpu) && coproc_hook_(coproc_ctx_, in, cpu))
+        {
+            cpu.r[15] = pc + in.size;
+            return;
+        }
         set_halt(Halt::Unimplemented, in, pc);
         cpu.r[15] = pc + in.size;
         return;

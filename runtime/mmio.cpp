@@ -181,23 +181,23 @@ namespace
 {
 constexpr u32 hid_pad_section = 0x000;
 constexpr u32 hid_touch_section = 0xA8;
+constexpr u32 hid_accel_section = 0x108;
+constexpr u32 hid_gyro_section = 0x158;
 constexpr u32 hid_debug_section = 0x238;
 constexpr u32 hid_pad_entries = 0x28;
 constexpr u32 hid_touch_entries = 0x20;
+constexpr u32 hid_accel_entries = 0x20;
+constexpr u32 hid_gyro_entries = 0x20;
 constexpr u32 hid_debug_entries = 0x18;
-constexpr u32 no_contact = 0xFFFFFFFFu;
+constexpr u32 touch_contact = 1; // validity byte: 0 = no data, 1 = contact
 } // namespace
 
 HidSharedPage::HidSharedPage(std::function<std::uint64_t()> clock)
     : clock_(std::move(clock))
 {
+    // A never-touched page reads all-zero per section (3dbrew: touch
+    // entries are all-zero while the screen is not being touched).
     std::memset(data_.data(), 0, data_.size());
-    // A never-touched page reads as "no contact" everywhere.
-    for (u32 i = 0; i < 8; ++i)
-    {
-        write_bytes(hid_touch_section + hid_touch_entries + i * 8 + 4,
-                    &no_contact, 4);
-    }
 }
 
 void HidSharedPage::write_bytes(u32 offset, const void *src, u32 size)
@@ -270,7 +270,10 @@ void HidSharedPage::push_report(const Report &report)
 
     u16 x = report.touch ? report.touch_x : 0;
     u16 y = report.touch ? report.touch_y : 0;
-    u32 valid = report.touch ? 0u : no_contact;
+    // Retail entry layout: the u8 at +4 is 0x0 for "no data", 0x1 for an
+    // actual contact (3dbrew "HID Shared Memory"); entries read all-zero
+    // while the screen is untouched.
+    const u32 valid = report.touch ? touch_contact : 0;
     const u32 raw_entry = hid_touch_section + 0x18;
     write_bytes(raw_entry, &x, 2);
     write_bytes(raw_entry + 2, &y, 2);
@@ -282,6 +285,62 @@ void HidSharedPage::push_report(const Report &report)
     write_bytes(touch_entry + 2, &y, 2);
     write_bytes(touch_entry + 4, &valid, 4);
     touch_index_ = (touch_index_ + 1) % 8;
+}
+
+void HidSharedPage::advance_section(u32 section, u32 index)
+{
+    // Every section leads with the same header: current tick, previous
+    // tick, entry index (3dbrew "HID Shared Memory").
+    const u64 now = clock_ != nullptr ? clock_() : 0;
+    const u64 previous = read_u64(section);
+    write_bytes(section + 8, &previous, 8);
+    write_bytes(section, &now, 8);
+    write_bytes(section + 0x10, &index, 4);
+}
+
+void HidSharedPage::set_motion_source(std::function<MotionSample()> source)
+{
+    motion_source_ = std::move(source);
+}
+
+void HidSharedPage::push_motion()
+{
+    const MotionSample sample =
+        motion_source_ != nullptr ? motion_source_() : MotionSample{};
+    push_accel(sample.accel_x, sample.accel_y, sample.accel_z);
+    push_gyro(sample.gyro_roll, sample.gyro_pitch, sample.gyro_yaw);
+}
+
+void HidSharedPage::push_accel(std::int16_t x, std::int16_t y, std::int16_t z)
+{
+    advance_section(hid_accel_section, accel_index_);
+    // Current raw entry at +0x18: x, y, z (6 bytes).
+    write_bytes(hid_accel_section + 0x18, &x, 2);
+    write_bytes(hid_accel_section + 0x1A, &y, 2);
+    write_bytes(hid_accel_section + 0x1C, &z, 2);
+    // Ring entry: same axis order (8 entries of 6 bytes at +0x20).
+    const u32 entry =
+        hid_accel_section + hid_accel_entries + accel_index_ * 6;
+    write_bytes(entry, &x, 2);
+    write_bytes(entry + 2, &y, 2);
+    write_bytes(entry + 4, &z, 2);
+    accel_index_ = (accel_index_ + 1) % 8;
+}
+
+void HidSharedPage::push_gyro(std::int16_t roll, std::int16_t pitch,
+                              std::int16_t yaw)
+{
+    advance_section(hid_gyro_section, gyro_index_);
+    // Current raw entry at +0x18 keeps roll, pitch, yaw in that order.
+    write_bytes(hid_gyro_section + 0x18, &roll, 2);
+    write_bytes(hid_gyro_section + 0x1A, &pitch, 2);
+    write_bytes(hid_gyro_section + 0x1C, &yaw, 2);
+    // Ring entries reorder the last two axes: roll, yaw, pitch (3dbrew).
+    const u32 entry = hid_gyro_section + hid_gyro_entries + gyro_index_ * 6;
+    write_bytes(entry, &roll, 2);
+    write_bytes(entry + 2, &yaw, 2);
+    write_bytes(entry + 4, &pitch, 2);
+    gyro_index_ = (gyro_index_ + 1) % 32;
 }
 
 void HidSharedPage::set_slider(float value)
@@ -308,6 +367,16 @@ u32 HidSharedPage::pad_index() const { return read_u32(hid_pad_section + 0x10); 
 u32 HidSharedPage::touch_index() const
 {
     return read_u32(hid_touch_section + 0x10);
+}
+
+u32 HidSharedPage::accel_index() const
+{
+    return read_u32(hid_accel_section + 0x10);
+}
+
+u32 HidSharedPage::gyro_index() const
+{
+    return read_u32(hid_gyro_section + 0x10);
 }
 
 // -----------------------------------------------------------------------

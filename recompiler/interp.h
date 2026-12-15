@@ -86,6 +86,12 @@ bool cond_pass(Cond cond, const Cpu& cpu);
 // with Halt::Swi.
 typedef bool (*SvcHook)(void* ctx, Cpu& cpu, uint32_t imm);
 
+// Coprocessor hook: called for Kind::Coproc instructions with the decoded
+// Insn and the CPU state (see cp15.hpp's coproc_hook adapter for a CP15/VFP
+// implementation). Return true when the instruction was handled; false keeps
+// the default behaviour (clean halt with Halt::Unimplemented).
+typedef bool (*CoprocHook)(void* ctx, const Insn& in, Cpu& cpu);
+
 class Interpreter
 {
 public:
@@ -100,6 +106,14 @@ public:
     {
         svc_hook_ = hook;
         svc_ctx_ = ctx;
+    }
+
+    // Optional coprocessor model (CP15/VFP). Without one, coprocessor
+    // instructions halt cleanly as Unimplemented.
+    void set_coproc(CoprocHook hook, void* ctx)
+    {
+        coproc_hook_ = hook;
+        coproc_ctx_ = ctx;
     }
 
     // Execute exactly one instruction (or record a halt).
@@ -117,6 +131,8 @@ private:
     uint64_t steps_ = 0;
     SvcHook svc_hook_ = nullptr;
     void* svc_ctx_ = nullptr;
+    CoprocHook coproc_hook_ = nullptr;
+    void* coproc_ctx_ = nullptr;
 
     // Thumb IT block state.
     uint8_t it_cond_[4] = {0};

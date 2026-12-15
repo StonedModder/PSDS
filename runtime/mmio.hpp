@@ -159,10 +159,18 @@ class GpuFramebufferRegs final : public IoDevice
 //                    entry: current(4) pressed(4) released(4) x(2) y(2)
 //   touch section 0xA8: ticks(8) prev(8) index(4) pad:4 raw entry(8) at 0x18
 //                    then 8 entries of 8 at 0x20: x(2) y(2) valid(4)
+//   accel section 0x108 (0x50 bytes): ticks(8) prev(8) index(4) pad:4
+//                    current raw entry(6) at 0x18 then 8 entries of 6
+//                    at 0x20: s16 x, s16 y, s16 z
+//   gyro section 0x158 (0xE0 bytes): ticks(8) prev(8) index(4) pad:4
+//                    current raw entry(6) at 0x18 then 32 entries of 6 at
+//                    0x20: s16 x/roll, then for array entries s16 z/yaw
+//                    at +2 and s16 y/pitch at +4 (the array reorders the
+//                    last two axes vs the +0x18 raw entry, per 3dbrew)
 //   debug pad 0x238: ticks(8) prev(8) index(4) pad:4 then 8 entries of 0x10
 //   The HID module is the only writer: guest writes are dropped and
-//   report false. Touch validity word: 0 = valid contact, -1 = none
-//   (PSDS convention; retail semantics not yet verified, README gaps).
+//   report false. Touch validity byte at entry +4: 0x0 = no data,
+//   0x1 = contact (3dbrew layout; retail behavior verified).
 class HidSharedPage final : public IoDevice
 {
   public:
@@ -192,6 +200,19 @@ class HidSharedPage final : public IoDevice
         u16 touch_y{0};
     };
 
+    // One accelerometer + gyroscope sample. PSDS unit convention (retail
+    // raw scales unverified): accel is milli-g per axis (1000 = 1g) and
+    // gyro is raw device counts per axis (README "HID" gap).
+    struct MotionSample
+    {
+        std::int16_t accel_x{0};
+        std::int16_t accel_y{0};
+        std::int16_t accel_z{0};
+        std::int16_t gyro_roll{0};
+        std::int16_t gyro_pitch{0};
+        std::int16_t gyro_yaw{0};
+    };
+
     explicit HidSharedPage(std::function<std::uint64_t()> clock = nullptr);
 
     bool read32(u32 offset, u32 &out) override;
@@ -203,20 +224,35 @@ class HidSharedPage final : public IoDevice
     void set_slider(float value);
     void set_debug_pad(u32 buttons);
 
+    // Motion sections: push_accel/push_gyro write one sample into the real
+    // 0x108/0x158 sections. A caller-supplied source lets the host feed
+    // plausible motion from its own sensor/fixture: push_motion() samples
+    // it (a zero sample when no source is set).
+    void set_motion_source(std::function<MotionSample()> source);
+    void push_motion();
+    void push_accel(std::int16_t x, std::int16_t y, std::int16_t z);
+    void push_gyro(std::int16_t roll, std::int16_t pitch, std::int16_t yaw);
+
     const u8 *bytes() const { return data_.data(); }
     std::size_t size() const { return data_.size(); }
     u32 pad_index() const;
     u32 touch_index() const;
+    u32 accel_index() const;
+    u32 gyro_index() const;
 
   private:
     void write_bytes(u32 offset, const void *src, u32 size);
     u32 read_u32(u32 offset) const;
     u64 read_u64(u32 offset) const;
+    void advance_section(u32 section, u32 index);
 
     std::array<u8, io_hid_page_size> data_{};
     std::function<std::uint64_t()> clock_;
+    std::function<MotionSample()> motion_source_;
     u32 pad_index_{0};
     u32 touch_index_{0};
+    u32 accel_index_{0};
+    u32 gyro_index_{0};
 };
 
 // Timer block (GBATEK-style counters). Four timers of 8 bytes at

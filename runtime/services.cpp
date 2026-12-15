@@ -139,6 +139,13 @@ std::shared_ptr<Session> ServiceManager::connect(const std::string &name)
     return open_session(std::move(service));
 }
 
+std::shared_ptr<Service> ServiceManager::lookup(const std::string &name) const
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto at = services_.find(name);
+    return at == services_.end() ? nullptr : at->second;
+}
+
 std::shared_ptr<Session> ServiceManager::open_session(std::shared_ptr<Service> service)
 {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -455,7 +462,8 @@ Result AptService::dispatch(const IpcRequest &request, IpcResponse &response)
 const std::vector<CmdSpec> &GspService::commands() const
 {
     // 3dbrew "GSP Services", gsp::Gpu table. 0x0006/0x0007 are stubbed on
-    // retail too, so "generic" is the honest retail-parity state.
+    // retail too, so "generic" is the honest retail-parity state. The
+    // AcquireRight pairing (0x0015/0x0016/0x0017) is the published table.
     static const std::vector<CmdSpec> table = {
         {0x0001, "WriteHWRegs", CmdStatus::implemented},
         {0x0002, "WriteHWRegsWithMask", CmdStatus::implemented},
@@ -468,7 +476,8 @@ const std::vector<CmdSpec> &GspService::commands() const
         {0x0009, "InvalidateDataCache", CmdStatus::generic},
         {0x000B, "SetLcdForceBlack", CmdStatus::implemented},
         {0x0010, "SetAxiConfigQoSMode", CmdStatus::generic},
-        {0x0016, "AcquireRight", CmdStatus::partial}, // PROVISIONAL id
+        {0x0015, "TryAcquireRight", CmdStatus::implemented},
+        {0x0016, "AcquireRight", CmdStatus::implemented},
         {0x0017, "ReleaseRight", CmdStatus::implemented},
         {0x0018, "ImportDisplayCaptureInfo", CmdStatus::generic},
         {0x001C, "SetLedForceOff", CmdStatus::generic},
@@ -554,7 +563,13 @@ Result GspService::dispatch(const IpcRequest &request, IpcResponse &response)
     case 0x000B: // SetLcdForceBlack: word 1 = flags
         force_black_ = request.normal(0) != 0;
         return OK;
-    case 0x0016: // AcquireRight: word 1 = flags (PROVISIONAL id pairing)
+    case 0x0015: // TryAcquireRight: word 1 = flags; refuses when held
+        if (right_)
+            return err::access_denied;
+        right_ = true;
+        return OK;
+    case 0x0016: // AcquireRight: word 1 = flags (blocks on retail until the
+                 // right is free; PSDS acquires unconditionally)
         right_ = true;
         return OK;
     case 0x0017: // ReleaseRight
@@ -640,17 +655,71 @@ Result HidService::dispatch(const IpcRequest &request, IpcResponse &response)
 
 const std::vector<CmdSpec> &FsService::commands() const
 {
-    // 3dbrew "Filesystem services", FS:USER table. CloseArchive 0x080E is
-    // PROVISIONAL.
+    // 3dbrew "Filesystem services", FS:USER table (command id = high half of
+    // each published header). CloseArchive 0x080E is the published
+    // 0x080E0080 header — the earlier PROVISIONAL marker is resolved.
     static const std::vector<CmdSpec> table = {
         {0x0801, "Initialize", CmdStatus::implemented},
         {0x0802, "OpenFile", CmdStatus::implemented},
         {0x0803, "OpenFileDirectly", CmdStatus::implemented},
+        {0x0804, "DeleteFile", CmdStatus::implemented},
+        {0x0805, "RenameFile", CmdStatus::implemented},
+        {0x0806, "DeleteDirectory", CmdStatus::implemented},
+        {0x0807, "DeleteDirectoryRecursively", CmdStatus::implemented},
+        {0x0808, "CreateFile", CmdStatus::implemented},
+        {0x0809, "CreateDirectory", CmdStatus::implemented},
+        {0x080A, "RenameDirectory", CmdStatus::implemented},
+        {0x080B, "OpenDirectory", CmdStatus::implemented},
         {0x080C, "OpenArchive", CmdStatus::implemented},
-        {0x080E, "CloseArchive", CmdStatus::implemented}, // PROVISIONAL id
+        // Retail commit/flush of archive state; PSDS accepts it as a
+        // writeback no-op (the memory mount is always durable).
+        {0x080D, "ControlArchive", CmdStatus::generic},
+        {0x080E, "CloseArchive", CmdStatus::implemented},
+        {0x0812, "GetFreeBytes", CmdStatus::generic},
+        {0x0845, "GetFormatInfo", CmdStatus::unavailable},
     };
     return table;
 }
+
+namespace
+{
+
+// Packs one retail DirectoryEntry (3dbrew "Common Types": 0x228 bytes —
+// UTF-16 name at 0x000, 8.3 short name at 0x20C, extension at 0x216,
+// constant 1 at 0x21A, Attributes word at 0x21C, u64 size at 0x220).
+std::vector<u8> encode_directory_entry(const DirEntry &entry)
+{
+    constexpr std::size_t kEntrySize = 0x228;
+    std::vector<u8> blob(kEntrySize, 0);
+    const std::size_t chars =
+        std::min<std::size_t>(entry.name.size(), (0x20C / 2) - 1);
+    for (std::size_t i = 0; i < chars; ++i)
+    {
+        blob[i * 2] = static_cast<u8>(entry.name[i]);
+        blob[i * 2 + 1] = 0;
+    }
+    blob[0x21A] = 1;
+    // Attributes: one u8 per flag (Is Directory, Is Hidden, Is Archive,
+    // Is Read-Only) packed little-endian into the word at 0x21C.
+    blob[0x21C] = entry.is_directory ? 1 : 0;
+    const u64 size = entry.size;
+    std::memcpy(blob.data() + 0x220, &size, 8);
+    return blob;
+}
+
+// Shared OpenDirectory plumbing for FS:OpenDirectory.
+Result open_directory_session(ServiceHost &host, u64 dir, u64 &out_handle)
+{
+    auto service = std::make_shared<DirectoryService>(host, dir);
+    const u32 handle = host.handles.mint_session(service);
+    if (handle == 0)
+        return err::invalid_session;
+    service->bind_session(handle);
+    out_handle = handle;
+    return OK;
+}
+
+} // namespace
 
 Result FsService::dispatch(const IpcRequest &request, IpcResponse &response)
 {
@@ -690,11 +759,58 @@ Result FsService::dispatch(const IpcRequest &request, IpcResponse &response)
         response.push64(handle);
         return OK;
     }
-    case 0x080C: // OpenArchive: words 1-3 = archive id, type, size; static 0
+    case 0x0804: // DeleteFile: words 1-2 archive; static 0 = path
+        return host_.fs.remove(request.normal64(0), request.static_text(0));
+    case 0x0805: // RenameFile: words 1-2 archive; static 0 = old, 1 = new
+        return host_.fs.rename(request.normal64(0), request.static_text(0),
+                               request.static_text(1));
+    case 0x0806: // DeleteDirectory: words 1-2 archive; static 0 = path
+        return host_.fs.delete_directory(request.normal64(0),
+                                         request.static_text(0), false);
+    case 0x0807: // DeleteDirectoryRecursively
+        return host_.fs.delete_directory(request.normal64(0),
+                                         request.static_text(0), true);
+    case 0x0808: // CreateFile: words 1-2 archive, 3-4 size; static 0 = path
+        return host_.fs.create_file(request.normal64(0),
+                                    request.static_text(0),
+                                    request.normal64(2));
+    case 0x0809: // CreateDirectory: words 1-2 archive; static 0 = path
+        return host_.fs.create_directory(request.normal64(0),
+                                         request.static_text(0));
+    case 0x080A: // RenameDirectory: words 1-2 archive; static 0/1 = paths
+        return host_.fs.rename(request.normal64(0), request.static_text(0),
+                               request.static_text(1));
+    case 0x080B: // OpenDirectory: words 1-2 archive; static 0 = path
     {
+        u64 dir = 0;
+        const Result opened = host_.fs.open_dir(request.normal64(0),
+                                                request.static_text(0), dir);
+        if (opened != OK)
+            return opened;
+        u64 handle = 0;
+        const Result bound = open_directory_session(host_, dir, handle);
+        if (bound != OK)
+        {
+            host_.fs.close_dir(dir);
+            return bound;
+        }
+        response.push64(handle);
+        return OK;
+    }
+    case 0x080C: // OpenArchive: words 1-3 = archive id, type, size; static 0
+                 // = binary lowpath (archive-dependent, 3dbrew 4.2.1)
+    {
+        std::vector<u32> lowpath;
+        if (const StaticBuffer *binary = request.static_buffer(0))
+            for (std::size_t at = 0; at + 4 <= binary->data.size(); at += 4)
+            {
+                u32 word = 0;
+                std::memcpy(&word, binary->data.data() + at, 4);
+                lowpath.push_back(word);
+            }
         u64 archive = 0;
         const Result opened =
-            host_.fs.open_archive(request.normal(0), archive);
+            host_.fs.open_archive(request.normal(0), lowpath, archive);
         if (opened != OK)
             return opened;
         response.push64(archive);
@@ -794,19 +910,187 @@ Result FileService::dispatch(const IpcRequest &request, IpcResponse &response)
 }
 
 // -----------------------------------------------------------------------
+// DirectoryService (FSDir session)
+// -----------------------------------------------------------------------
+
+const std::vector<CmdSpec> &DirectoryService::commands() const
+{
+    // 3dbrew directory session table.
+    static const std::vector<CmdSpec> table = {
+        {0x0801, "Read", CmdStatus::implemented},
+        {0x0802, "Close", CmdStatus::implemented},
+        {0x0803, "SetPriority", CmdStatus::generic},
+        {0x0804, "GetPriority", CmdStatus::generic},
+    };
+    return table;
+}
+
+Result DirectoryService::dispatch(const IpcRequest &request,
+                                  IpcResponse &response)
+{
+    switch (request.command_id)
+    {
+    case 0x0801: // Read: word 1 = max entries; static 0 = out buffer
+    {
+        const u32 max = request.normal(0);
+        std::vector<u8> blob;
+        u32 count = 0;
+        while (count < max)
+        {
+            DirEntry entry;
+            bool has_entry = false;
+            const Result state = host_.fs.read_dir(dir_, entry, has_entry);
+            if (state != OK)
+                return state;
+            if (!has_entry)
+                break;
+            const std::vector<u8> encoded = encode_directory_entry(entry);
+            blob.insert(blob.end(), encoded.begin(), encoded.end());
+            ++count;
+        }
+        response.statics.push_back(StaticBuffer{0, 0, 0, std::move(blob)});
+        response.push(count);
+        return OK;
+    }
+    case 0x0802: // Close
+    {
+        const Result state = host_.fs.close_dir(dir_);
+        host_.handles.release_session(session_handle_);
+        return state;
+    }
+    default:
+        return Service::dispatch(request, response);
+    }
+}
+
+// -----------------------------------------------------------------------
+// SrvService (the retail service manager port)
+// -----------------------------------------------------------------------
+
+const std::vector<CmdSpec> &SrvService::commands() const
+{
+    // 3dbrew "Services", Service Manager Port "srv:" table.
+    static const std::vector<CmdSpec> table = {
+        {0x0001, "RegisterClient", CmdStatus::implemented},
+        {0x0002, "EnableNotification", CmdStatus::generic},
+        {0x0003, "RegisterService", CmdStatus::unavailable}, // caller-served
+        {0x0004, "UnregisterService", CmdStatus::unavailable},
+        {0x0005, "GetServiceHandle", CmdStatus::implemented},
+        {0x0006, "RegisterPort", CmdStatus::implemented},
+        {0x0007, "UnregisterPort", CmdStatus::implemented},
+        {0x0008, "GetPort", CmdStatus::implemented},
+        {0x0009, "Subscribe", CmdStatus::generic},
+        {0x000A, "Unsubscribe", CmdStatus::generic},
+        {0x000B, "ReceiveNotification", CmdStatus::generic},
+        {0x000C, "PublishToSubscriber", CmdStatus::generic},
+        {0x000D, "PublishAndGetSubscriber", CmdStatus::generic},
+        {0x000E, "IsServiceRegistered", CmdStatus::implemented},
+    };
+    return table;
+}
+
+Result SrvService::dispatch(const IpcRequest &request, IpcResponse &response)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    switch (request.command_id)
+    {
+    case 0x0001: // RegisterClient
+        registered_ = true;
+        return OK;
+    case 0x0005: // GetServiceHandle: static 0 = service name
+    {
+        if (!registered_)
+            return err::client_not_registered;
+        const std::string service_name = request.static_text(0);
+        std::shared_ptr<Service> service = manager_.lookup(service_name);
+        if (service == nullptr)
+            return err::service_not_found;
+        // Retail hands out a fresh session to the named service's
+        // (anonymous) port; the kernel mints the session handle.
+        const u32 handle = host_.handles.mint_session(service);
+        if (handle == 0)
+            return err::invalid_session;
+        response.handles.push_back(handle);
+        return OK;
+    }
+    case 0x0006: // RegisterPort: word 1 = handle; static 0 = port name
+    {
+        if (!registered_)
+            return err::client_not_registered;
+        const std::string port = request.static_text(0);
+        if (port.empty())
+            return err::invalid_command;
+        ports_[port] = request.normal(0);
+        return OK;
+    }
+    case 0x0007: // UnregisterPort: static 0 = port name
+        if (ports_.erase(request.static_text(0)) == 0)
+            return err::service_not_found;
+        return OK;
+    case 0x0008: // GetPort: static 0 = port name
+    {
+        if (!registered_)
+            return err::client_not_registered;
+        const auto at = ports_.find(request.static_text(0));
+        if (at == ports_.end())
+            return err::service_not_found;
+        response.handles.push_back(at->second);
+        return OK;
+    }
+    case 0x000E: // IsServiceRegistered: static 0 = service name
+        response.push(manager_.lookup(request.static_text(0)) != nullptr
+                          ? 1u
+                          : 0u);
+        return OK;
+    default:
+        return Service::dispatch(request, response);
+    }
+}
+
+// -----------------------------------------------------------------------
 // TimeBatteryService (GTS/PTM)
 // -----------------------------------------------------------------------
 
+void TimeBatteryService::set_battery_level(u32 level)
+{
+    std::lock_guard<std::mutex> lock(state_->mutex);
+    state_->battery = level;
+}
+
+void TimeBatteryService::set_shell_state(bool closed)
+{
+    std::lock_guard<std::mutex> lock(state_->mutex);
+    state_->shell_closed = closed;
+}
+
+void TimeBatteryService::set_system_time(u64 seconds)
+{
+    std::lock_guard<std::mutex> lock(state_->mutex);
+    state_->time_seconds = seconds;
+}
+
+u32 TimeBatteryService::battery_level() const
+{
+    std::lock_guard<std::mutex> lock(state_->mutex);
+    return state_->battery;
+}
+
 const std::vector<CmdSpec> &TimeBatteryService::commands() const
 {
-    // 3dbrew "PTM Services" ptm:u table plus the PROVISIONAL time pair.
+    // 3dbrew "PTM Services" ptm:u table (the common commands every PTM
+    // service except ptm:sets carries). The old PROVISIONAL 0x0002/0x0003
+    // Get/SetSystemTime ids were these SetRtcAlarm/GetRtcAlarm slots —
+    // resolved against the published table; time queries live on ptm:gets.
     static const std::vector<CmdSpec> table = {
-        {0x0001, "RegisterAlarmClient", CmdStatus::implemented},
-        {0x0002, "GetSystemTime", CmdStatus::implemented}, // PROVISIONAL id
-        {0x0003, "SetSystemTime", CmdStatus::implemented}, // PROVISIONAL id
+        // Registered but never fires: alarm delivery is a no-op (README).
+        {0x0001, "RegisterAlarmClient", CmdStatus::partial},
+        {0x0002, "SetRtcAlarm", CmdStatus::partial}, // stored, never armed
+        {0x0003, "GetRtcAlarm", CmdStatus::implemented},
         {0x0004, "CancelRtcAlarm", CmdStatus::implemented},
+        {0x0005, "GetAdapterState", CmdStatus::generic},
         {0x0006, "GetShellState", CmdStatus::implemented},
         {0x0007, "GetBatteryLevel", CmdStatus::implemented},
+        {0x0008, "GetBatteryChargeState", CmdStatus::generic},
     };
     return table;
 }
@@ -814,23 +1098,94 @@ const std::vector<CmdSpec> &TimeBatteryService::commands() const
 Result TimeBatteryService::dispatch(const IpcRequest &request,
                                     IpcResponse &response)
 {
-    std::lock_guard<std::mutex> lock(mutex_);
+    std::lock_guard<std::mutex> lock(state_->mutex);
     switch (request.command_id)
     {
     case 0x0001: // RegisterAlarmClient
+        return OK;
+    case 0x0002: // SetRtcAlarm: words 1-2 = seconds (stored, not armed)
+        state_->rtc_alarm = request.normal64(0);
+        state_->has_alarm = true;
+        return OK;
+    case 0x0003: // GetRtcAlarm
+        if (!state_->has_alarm)
+            return err::not_found;
+        response.push64(state_->rtc_alarm);
+        return OK;
     case 0x0004: // CancelRtcAlarm
-        return OK;
-    case 0x0002: // GetSystemTime
-        response.push64(time_);
-        return OK;
-    case 0x0003: // SetSystemTime: words 1-2 = seconds
-        time_ = request.normal64(0);
+        state_->has_alarm = false;
         return OK;
     case 0x0006: // GetShellState
-        response.push(shell_closed_ ? 1u : 0u);
+        response.push(state_->shell_closed ? 1u : 0u);
         return OK;
     case 0x0007: // GetBatteryLevel
-        response.push(battery_);
+        response.push(state_->battery);
+        return OK;
+    default:
+        return Service::dispatch(request, response);
+    }
+}
+
+const std::vector<CmdSpec> &PtMTimeService::commands() const
+{
+    // 3dbrew "PTM Services": ptm:gets carries the common ptm:u commands
+    // plus 0x0401 GetSystemTime; ptm:sets carries 0x0001 SetSystemTime and
+    // nothing else ("available for all PTM services, except the
+    // SetSystemTime service").
+    if (setter_)
+    {
+        static const std::vector<CmdSpec> table = {
+            {0x0001, "SetSystemTime", CmdStatus::implemented},
+        };
+        return table;
+    }
+    static const std::vector<CmdSpec> table = {
+        {0x0001, "RegisterAlarmClient", CmdStatus::partial},
+        {0x0002, "SetRtcAlarm", CmdStatus::partial},
+        {0x0003, "GetRtcAlarm", CmdStatus::implemented},
+        {0x0004, "CancelRtcAlarm", CmdStatus::implemented},
+        {0x0005, "GetAdapterState", CmdStatus::generic},
+        {0x0006, "GetShellState", CmdStatus::implemented},
+        {0x0007, "GetBatteryLevel", CmdStatus::implemented},
+        {0x0008, "GetBatteryChargeState", CmdStatus::generic},
+        {0x0401, "GetSystemTime", CmdStatus::implemented},
+    };
+    return table;
+}
+
+Result PtMTimeService::dispatch(const IpcRequest &request,
+                                IpcResponse &response)
+{
+    std::lock_guard<std::mutex> lock(state_->mutex);
+    if (setter_)
+    {
+        if (request.command_id == 0x0001) // SetSystemTime: words 1-2
+        {
+            state_->time_seconds = request.normal64(0);
+            return OK;
+        }
+        return Service::dispatch(request, response);
+    }
+    switch (request.command_id)
+    {
+    case 0x0001: // RegisterAlarmClient
+        return OK;
+    case 0x0003: // GetRtcAlarm
+        if (!state_->has_alarm)
+            return err::not_found;
+        response.push64(state_->rtc_alarm);
+        return OK;
+    case 0x0004: // CancelRtcAlarm
+        state_->has_alarm = false;
+        return OK;
+    case 0x0006: // GetShellState
+        response.push(state_->shell_closed ? 1u : 0u);
+        return OK;
+    case 0x0007: // GetBatteryLevel
+        response.push(state_->battery);
+        return OK;
+    case 0x0401: // GetSystemTime
+        response.push64(state_->time_seconds);
         return OK;
     default:
         return Service::dispatch(request, response);
@@ -1122,18 +1477,26 @@ std::unique_ptr<ServiceManager> make_service_manager(ServiceHost host)
     auto gsp = std::make_shared<GspService>(host);
     auto hid = std::make_shared<HidService>(host);
     auto fs = std::make_shared<FsService>(host);
-    auto ptm = std::make_shared<TimeBatteryService>(host);
+    auto ptm_state = std::make_shared<PtmState>();
+    auto ptm = std::make_shared<TimeBatteryService>(host, ptm_state);
+    auto ptm_gets = std::make_shared<PtMTimeService>(host, ptm_state, false);
+    auto ptm_sets = std::make_shared<PtMTimeService>(host, ptm_state, true);
     auto soc = std::make_shared<SocService>(host);
+    // srv: resolves every other service by name (GetServiceHandle), so it
+    // needs the manager it lives in.
+    auto srv = std::make_shared<SrvService>(host, *manager);
 
     // Names a title looks up through the service manager at startup.
+    manager->register_service("srv:", srv);
     manager->register_service("APT:U", apt);
     manager->register_service("APT:A", apt);
     manager->register_service("gsp::Gpu", gsp);
     manager->register_service("hid:USER", hid);
     manager->register_service("fs:USER", fs);
     manager->register_service("ptm:u", ptm);
-    manager->register_service("ptm:gets", ptm);
-    manager->register_service("gts", ptm);
+    manager->register_service("ptm:gets", ptm_gets);
+    manager->register_service("ptm:sets", ptm_sets);
+    manager->register_service("gts", ptm_gets);
     manager->register_service("soc:U", soc);
     manager->register_service("soc:P", soc);
     return manager;

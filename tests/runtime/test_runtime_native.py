@@ -16,7 +16,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 MAKE = ['make', '-C', str(HERE), '-f', 'Makefile.runtime']
 
-EXPECTED_TESTS = 70
+EXPECTED_TESTS = 90
 
 REQUIRED_TESTS = [
     'formats one canonical line',
@@ -50,6 +50,25 @@ REQUIRED_TESTS = [
     'the request queue serves producers and consumers on host threads',
     'concurrent service calls all get their own replies',
     'trace lines from concurrent threads stay well-formed',
+    'directories enumerate through open, read and close',
+    'create, rename and delete files and directories',
+    'the archive id table matches the published ids',
+    'a real title resolves its archives through the id table',
+    'FS:USER directory sessions read retail DirectoryEntry blobs',
+    'FS:USER creates, renames and deletes through IPC',
+    'FS OpenArchive resolves extdata by the binary lowpath',
+    'srv: resolves services by name through GetServiceHandle',
+    'GetServiceHandle before RegisterClient is refused',
+    'RegisterPort and GetPort move handles by name',
+    'ConnectToPort no longer resolves service names',
+    'QueryMemory reports the retail user-land regions',
+    'ControlMemory allocates and frees heap memory',
+    'ControlMemory linear allocations and mirror mappings',
+    'ArbitrateAddress signals and wakes arbiter waiters',
+    'OutputDebugString captures the guest string',
+    'Break stops the process with a recorded reason',
+    'accelerometer and gyroscope sections use the shared page layout',
+    'guest reading the HID page sees motion from a caller-supplied source',
 ]
 
 

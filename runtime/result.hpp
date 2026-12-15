@@ -61,6 +61,23 @@ inline constexpr Result cancelled =
     make_result(4, mod_kernel, 0x008); // wait cancelled by object teardown
 inline constexpr Result thread_exited =
     make_result(4, mod_kernel, 0x009); // target thread already exited
+inline constexpr Result invalid_memory_op =
+    make_result(4, mod_kernel, 0x00A); // ControlMemory operation or
+                                      // permission set not usable here
+inline constexpr Result invalid_memory_state =
+    make_result(4, mod_kernel, 0x00B); // operation refused by the region's
+                                      // current MemoryState
+inline constexpr Result out_of_memory =
+    make_result(4, mod_kernel, 0x00C); // ControlMemory allocation exhausted
+                                      // its region window
+inline constexpr Result misaligned_address =
+    make_result(4, mod_kernel, 0x00D); // ControlMemory/arbiter address is not
+                                      // on its required boundary
+inline constexpr Result misaligned_size =
+    make_result(4, mod_kernel, 0x00E); // size is not a non-zero multiple of
+                                      // the 0x1000 page
+inline constexpr Result invalid_arbiter_type =
+    make_result(4, mod_kernel, 0x00F); // ArbitrateAddress type outside 0-4
 
 // service manager / dispatch
 inline constexpr Result service_not_found =
@@ -75,6 +92,8 @@ inline constexpr Result invalid_session =
     make_result(4, mod_srv, 0x004); // SendSyncRequest on a dead session
 inline constexpr Result queue_full =
     make_result(4, mod_srv, 0x005); // request queue refused the message
+inline constexpr Result client_not_registered =
+    make_result(4, mod_srv, 0x006); // srv: command used before RegisterClient
 
 // IPC marshalling
 inline constexpr Result invalid_header =
@@ -95,6 +114,8 @@ inline constexpr Result out_of_bounds =
     make_result(4, mod_fs, 0x005); // offset beyond the file
 inline constexpr Result io_error =
     make_result(4, mod_fs, 0x006); // mount failed mid-operation
+inline constexpr Result directory_not_empty =
+    make_result(4, mod_fs, 0x007); // DeleteDirectory on a non-empty dir
 
 } // namespace err
 

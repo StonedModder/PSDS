@@ -1,34 +1,43 @@
-# ps5-3ds - build and run the PSDS recompiler (guest CPU) host tests.
+# ps5-3ds - build and run the PSDS recompiler (guest CPU + codegen) host tests.
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
 #   make -C tests/recompiler -f Makefile.recompiler run
 #
-# Compiles test_recompiler.cpp against the shipping modules in <repo>/recompiler:
-# the ARMv6K/Thumb decoder (decode.cpp), the typed IR and disassembly text
-# (ir.cpp), the 3DS guest memory model (mem.cpp), the instruction trace
-# (trace.cpp) and the IR interpreter (interp.cpp). C++17, no exceptions.
+# Compiles test_recompiler.cpp (decoder, IR, memory, interpreter, trace) and
+# test_codegen.cpp (IR lowering to the SSA-ish LIR, x86-64 emission, the JIT
+# execution harness and JIT-vs-interpreter parity) against the shipping
+# modules in <repo>/recompiler. C++17, no exceptions.
 
 OUT ?= ../../build/host
 RECOMPILER := ../../recompiler
 CXX ?= c++
 CXXFLAGS ?= -O2
-SOURCES := test_recompiler.cpp \
-	$(RECOMPILER)/ir.cpp \
+MODULES := $(RECOMPILER)/ir.cpp \
 	$(RECOMPILER)/decode.cpp \
 	$(RECOMPILER)/mem.cpp \
 	$(RECOMPILER)/trace.cpp \
 	$(RECOMPILER)/interp.cpp
+CODEGEN := $(RECOMPILER)/codegen.cpp
 HEADERS := $(RECOMPILER)/ir.h $(RECOMPILER)/decode.h $(RECOMPILER)/mem.h \
-	$(RECOMPILER)/trace.h $(RECOMPILER)/interp.h guest_programs.inc
+	$(RECOMPILER)/trace.h $(RECOMPILER)/interp.h $(RECOMPILER)/codegen.hpp \
+	guest_programs.inc guest_programs_jit.inc
 
-$(OUT)/recompiler-tests: $(SOURCES) $(HEADERS) Makefile.recompiler
+$(OUT)/recompiler-tests: test_recompiler.cpp $(MODULES) $(HEADERS) Makefile.recompiler
 	mkdir -p "$(OUT)"
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -std=c++17 -fno-exceptions -Wall -Wextra \
-		-Wpedantic -Werror -I"$(RECOMPILER)" $(SOURCES) $(LDFLAGS) -o "$@"
+		-Wpedantic -Werror -I"$(RECOMPILER)" test_recompiler.cpp $(MODULES) \
+		$(LDFLAGS) -o "$@"
+
+$(OUT)/recompiler-codegen-tests: test_codegen.cpp $(MODULES) $(CODEGEN) $(HEADERS) Makefile.recompiler
+	mkdir -p "$(OUT)"
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -std=c++17 -fno-exceptions -Wall -Wextra \
+		-Wpedantic -Werror -I"$(RECOMPILER)" test_codegen.cpp $(CODEGEN) $(MODULES) \
+		$(LDFLAGS) -o "$@"
 
 .PHONY: run clean
-run: $(OUT)/recompiler-tests
+run: $(OUT)/recompiler-tests $(OUT)/recompiler-codegen-tests
 	"$(OUT)/recompiler-tests"
+	"$(OUT)/recompiler-codegen-tests"
 
 clean:
-	rm -f "$(OUT)/recompiler-tests"
+	rm -f "$(OUT)/recompiler-tests" "$(OUT)/recompiler-codegen-tests"

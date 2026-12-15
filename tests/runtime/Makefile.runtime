@@ -26,8 +26,11 @@ TEST_SOURCES := \
 	test_trace.cpp \
 	test_ipc.cpp \
 	test_fs.cpp \
+	test_fs_archives.cpp \
 	test_mmio.cpp \
 	test_services.cpp \
+	test_srv.cpp \
+	test_memory.cpp \
 	test_kernel.cpp \
 	test_concurrency.cpp
 

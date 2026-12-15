@@ -130,7 +130,7 @@ TEST("pressed and released deltas track transitions", hid_deltas)
     CHECK(read_u32_at(data, 0x40) == HidSharedPage::key_b);          // released
 }
 
-TEST("touch entries follow the validity convention", hid_touch_entry)
+TEST("touch entries follow the retail validity byte", hid_touch_entry)
 {
     fake_clock_value = 5;
     HidSharedPage hid(fake_clock);
@@ -148,12 +148,124 @@ TEST("touch entries follow the validity convention", hid_touch_entry)
     std::memcpy(&y, data.data() + 0xCA, 2);
     CHECK(x == 120);
     CHECK(y == 80);
-    CHECK(read_u32_at(data, 0xCC) == 0); // 0 = valid contact
+    // 3dbrew layout: the u8 at entry +4 is 0x1 for an actual contact.
+    CHECK(read_u32_at(data, 0xCC) == 1);
 
     HidSharedPage::Report release;
     hid.push_report(release);
     std::vector<u8> after(hid.bytes(), hid.bytes() + hid.size());
-    CHECK(read_u32_at(after, 0xD4) == 0xFFFFFFFFu); // no contact
+    // Untouched entries read all-zero (0x0 = "no data").
+    CHECK(read_u32_at(after, 0xD0) == 0);
+    CHECK(read_u32_at(after, 0xD4) == 0);
+}
+
+TEST("accelerometer and gyroscope sections use the shared page layout",
+     hid_motion_layout)
+{
+    fake_clock_value = 77;
+    HidSharedPage hid(fake_clock);
+    hid.push_accel(-120, 30, 1000);
+
+    std::vector<u8> data(hid.bytes(), hid.bytes() + hid.size());
+    // Accel section at 0x108: ticks, previous ticks, index at +0x10.
+    CHECK(read_u32_at(data, 0x108) == 77); // tick (low word)
+    CHECK(read_u32_at(data, 0x118) == 0);  // entry 0 was last updated
+    // Current raw entry at +0x18: s16 x, y, z.
+    std::int16_t axis = 0;
+    std::memcpy(&axis, data.data() + 0x120, 2);
+    CHECK(axis == -120);
+    std::memcpy(&axis, data.data() + 0x122, 2);
+    CHECK(axis == 30);
+    std::memcpy(&axis, data.data() + 0x124, 2);
+    CHECK(axis == 1000);
+    // Ring entry 0 at +0x20 carries the same sample.
+    std::memcpy(&axis, data.data() + 0x128, 2);
+    CHECK(axis == -120);
+
+    // A second sample advances the ring.
+    fake_clock_value = 78;
+    hid.push_accel(1, 2, 3);
+    std::vector<u8> more(hid.bytes(), hid.bytes() + hid.size());
+    CHECK(read_u32_at(more, 0x118) == 1);
+    std::memcpy(&axis, more.data() + 0x128 + 6, 2);
+    CHECK(axis == 1);
+
+    // Gyro section at 0x158: 32-entry ring, array entries reorder the last
+    // two axes to roll, yaw, pitch (3dbrew).
+    fake_clock_value = 79;
+    hid.push_gyro(12, -34, 56);
+    std::vector<u8> gyro(hid.bytes(), hid.bytes() + hid.size());
+    CHECK(read_u32_at(gyro, 0x158) == 79);
+    CHECK(read_u32_at(gyro, 0x168) == 0); // entry 0 last updated
+    // Raw entry keeps roll, pitch, yaw order.
+    std::memcpy(&axis, gyro.data() + 0x170, 2);
+    CHECK(axis == 12);
+    std::memcpy(&axis, gyro.data() + 0x172, 2);
+    CHECK(axis == -34);
+    std::memcpy(&axis, gyro.data() + 0x174, 2);
+    CHECK(axis == 56);
+    // Ring entry 0 stores roll, yaw, pitch.
+    std::memcpy(&axis, gyro.data() + 0x178, 2);
+    CHECK(axis == 12);
+    std::memcpy(&axis, gyro.data() + 0x17A, 2);
+    CHECK(axis == 56);
+    std::memcpy(&axis, gyro.data() + 0x17C, 2);
+    CHECK(axis == -34);
+}
+
+TEST("guest reading the HID page sees motion from a caller-supplied source",
+     hid_motion_source)
+{
+    fake_clock_value = 500;
+    HidSharedPage hid(fake_clock);
+    // The host supplies plausible motion: gravity on Z (milli-g) and a
+    // slow roll in raw gyro counts.
+    hid.set_motion_source([] {
+        HidSharedPage::MotionSample sample;
+        sample.accel_x = -40;
+        sample.accel_y = 25;
+        sample.accel_z = 997;
+        sample.gyro_roll = 120;
+        sample.gyro_pitch = -15;
+        sample.gyro_yaw = 3;
+        return sample;
+    });
+    hid.push_motion();
+
+    // Read the page exactly like a guest: through the MMIO map.
+    IoMap io;
+    io.map(io_hid_page_base, io_hid_page_size, hid);
+    std::int16_t axis = 0;
+    u32 word = 0;
+    CHECK(io.read32(io_hid_page_base + 0x118, word));
+    CHECK(word == 0); // accel entry 0 last updated
+    CHECK(io.read32(io_hid_page_base + 0x168, word));
+    CHECK(word == 0); // gyro entry 0 last updated
+
+    u16 half = 0;
+    CHECK(io.read16(io_hid_page_base + 0x120, half));
+    CHECK(static_cast<std::int16_t>(half) == -40);
+    CHECK(io.read16(io_hid_page_base + 0x122, half));
+    CHECK(static_cast<std::int16_t>(half) == 25);
+    CHECK(io.read16(io_hid_page_base + 0x124, half));
+    CHECK(static_cast<std::int16_t>(half) == 997);
+
+    CHECK(io.read16(io_hid_page_base + 0x178, half));
+    CHECK(static_cast<std::int16_t>(half) == 120); // roll
+    CHECK(io.read16(io_hid_page_base + 0x17A, half));
+    CHECK(static_cast<std::int16_t>(half) == 3); // yaw (reordered)
+    CHECK(io.read16(io_hid_page_base + 0x17C, half));
+    CHECK(static_cast<std::int16_t>(half) == -15); // pitch (reordered)
+
+    // With no source set, push_motion writes a zero sample: the sections
+    // stay structurally valid.
+    hid.set_motion_source(nullptr);
+    fake_clock_value = 501;
+    hid.push_motion();
+    std::vector<u8> data(hid.bytes(), hid.bytes() + hid.size());
+    CHECK(read_u32_at(data, 0x118) == 1);
+    CHECK(read_u32_at(data, 0x168) == 1);
+    (void)axis;
 }
 
 TEST("guest writes to the HID page are dropped", hid_read_only)
