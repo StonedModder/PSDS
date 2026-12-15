@@ -1,0 +1,60 @@
+# ps5-3ds - build and run the PSDS guest loader host tests (the vertical
+# path: real 3DS program container -> .code -> guest memory -> executed).
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+#   make -C tests/recompiler -f Makefile.loader run
+#
+# Compiles guest/loader.cpp (NCSD/NCCH/ExeFS/ExHeader parsing, the
+# compressed-.code LZSS decoder, code loading and the SVC bridge) against
+# the shipping recompiler/ (guest CPU + memory + trace) and runtime/ (SVC
+# table + service dispatch) modules, then the host tests. Before the tests
+# run, the private-folder image is checked with the existing verified
+# builder/preflight.py (its output names nothing).
+
+OUT ?= ../../build/host
+RECOMPILER := ../../recompiler
+RUNTIME := ../../runtime
+GUEST := ../../guest
+CXX ?= c++
+CXXFLAGS ?= -O2
+PYTHON ?= python3
+DUMPS ?= ../../private/dumps
+
+RECOMPILER_SOURCES := \
+	$(RECOMPILER)/ir.cpp \
+	$(RECOMPILER)/decode.cpp \
+	$(RECOMPILER)/mem.cpp \
+	$(RECOMPILER)/trace.cpp \
+	$(RECOMPILER)/interp.cpp \
+	$(RECOMPILER)/cp15.cpp \
+	$(RECOMPILER)/vfp.cpp
+
+RUNTIME_SOURCES := \
+	$(RUNTIME)/trace.cpp \
+	$(RUNTIME)/ipc.cpp \
+	$(RUNTIME)/fs.cpp \
+	$(RUNTIME)/mmio.cpp \
+	$(RUNTIME)/services.cpp \
+	$(RUNTIME)/kernel.cpp
+
+GUEST_SOURCES := $(GUEST)/loader.cpp
+
+SOURCES := $(RECOMPILER_SOURCES) $(RUNTIME_SOURCES) $(GUEST_SOURCES) test_loader.cpp
+HEADERS := $(wildcard $(RECOMPILER)/*.h $(RECOMPILER)/*.hpp $(RUNTIME)/*.hpp) \
+	$(GUEST)/loader.hpp
+
+$(OUT)/loader-tests: $(SOURCES) $(HEADERS) Makefile.loader
+	mkdir -p "$(OUT)"
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -std=c++20 -Wall -Wextra -Wpedantic -Werror \
+		-pthread -I"$(RECOMPILER)" -I"$(RUNTIME)" -I"$(GUEST)" \
+		$(SOURCES) $(LDFLAGS) -o "$@"
+
+.PHONY: preflight run clean
+preflight:
+	@$(PYTHON) tools/preflight_check.py "$(DUMPS)"
+
+run: $(OUT)/loader-tests preflight
+	@"$(OUT)/loader-tests" "$(DUMPS)"
+
+clean:
+	rm -f "$(OUT)/loader-tests"

@@ -8,6 +8,9 @@
  *
  *   0x00000000-0x000FFFFF  null guard (unmapped - catches null derefs)
  *   0x00100000-0x004FFFFF  code + data (r-x; host loader may write)
+ *   0x00500000-0x07DFFFFF  code continuation (r-x) - retail ExeFS code sets
+ *                          exceed the first window (text/ro/data/bss of a
+ *                          real title run to ~0x00700000); same rules apply
  *   0x07F00000-0x07FFFFFF  application stack (rw, grows down, top 0x08000000)
  *   0x08000000-0x087FFFFF  heap (rw, grows up)
  *   0x14000000-0x147FFFFF  linear heap / FCRAM alias (rw)
@@ -23,7 +26,10 @@
  *     is not modelled here, so alignment is strict. See recompiler/README.md.
  *   - Out-of-range or unaligned access returns a fault value.
  *   - Writes to the code region fault (Fault::ReadOnly); the host loader
- *     (load()) bypasses that for setup.
+ *     (load()) bypasses that for setup. A loaded codeset declares its
+ *     guest-writable .data/.bss window with set_data_window() - retail maps
+ *     those rw- inside the code area and real code writes them immediately
+ *     (the CRT0 bss clear).
  *   - An access may not cross a region boundary (treated as unmapped).
  * C++17, no exceptions.
  */
@@ -88,6 +94,12 @@ public:
     // Returns Fault::None or the refusal reason.
     Fault load(uint32_t addr, const void* data, size_t size);
 
+    // Host-side loader: declare the guest-writable .data/.bss window of the
+    // loaded codeset (retail maps those rw- inside the code area). Writes
+    // outside the window keep their read-only behaviour. Must lie inside one
+    // mapped region; Fault::Unmapped/Misaligned otherwise.
+    Fault set_data_window(uint32_t addr, uint32_t size);
+
     // Region lookup (Unmapped for the guard region and below/above the map).
     RegionKind region(uint32_t addr) const;
 
@@ -109,13 +121,16 @@ private:
         uint8_t* data;
     };
 
-    static const unsigned kRegionCount = 9;
+    static const unsigned kRegionCount = 10;
     Region regions_[kRegionCount];
+    uint32_t data_base_ = 0; // declared writable .data/.bss window
+    uint32_t data_size_ = 0;
     mutable uint64_t reads_ = 0;
     mutable uint64_t writes_ = 0;
     mutable uint64_t faults_ = 0;
 
     const Region* find(uint32_t addr) const;
+    bool in_data_window(uint32_t addr, uint32_t size) const;
     MemResult access(uint32_t addr, uint32_t size, bool write, uint32_t value);
 };
 

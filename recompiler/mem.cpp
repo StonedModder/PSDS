@@ -26,6 +26,7 @@ struct RegionSpec
 const RegionSpec kMap[] = {
     {0x00000000u, 0x00100000u, RegionKind::Guard, false},
     {0x00100000u, 0x00400000u, RegionKind::Code, false},
+    {0x00500000u, 0x07900000u, RegionKind::Code, false}, // retail code sets
     {0x07F00000u, 0x00100000u, RegionKind::Stack, true},
     {0x08000000u, 0x00800000u, RegionKind::Heap, true},
     {0x14000000u, 0x00800000u, RegionKind::Linear, true},
@@ -114,7 +115,7 @@ MemResult GuestMemory::access(uint32_t addr, uint32_t size, bool write, uint32_t
         ++faults_;
         return res;
     }
-    if (write && !r->writable)
+    if (write && !r->writable && !in_data_window(addr, size))
     {
         res.ok = false;
         res.fault = Fault::ReadOnly;
@@ -196,6 +197,26 @@ Fault GuestMemory::load(uint32_t addr, const void* data, size_t size)
         return Fault::Unmapped;
     std::memcpy(r->data + (addr - r->base), data, size);
     return Fault::None;
+}
+
+Fault GuestMemory::set_data_window(uint32_t addr, uint32_t size)
+{
+    if (size == 0)
+        return Fault::Misaligned;
+    const Region* r = find(addr);
+    if (r == nullptr || r->data == nullptr)
+        return Fault::Unmapped;
+    if ((addr - r->base) + size > r->size)
+        return Fault::Unmapped;
+    data_base_ = addr;
+    data_size_ = size;
+    return Fault::None;
+}
+
+bool GuestMemory::in_data_window(uint32_t addr, uint32_t size) const
+{
+    return size != 0 && addr - data_base_ < data_size_ &&
+           (addr + size - 1) - data_base_ < data_size_;
 }
 
 const char* fault_name(Fault f)
