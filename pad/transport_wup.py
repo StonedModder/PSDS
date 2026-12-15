@@ -199,7 +199,7 @@ class GamePad:
             raise ConnectionError("unexpected announcement")
         return from_address[0]
 
-    def open(self, ip: str | None = None, timeout: float = 5.0) -> None:
+    def open(self, ip: str | None = None, timeout: float = 5.0) -> bool:
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.sock.bind(("", 0))
         self.sock.settimeout(0.2)
@@ -214,7 +214,7 @@ class GamePad:
                 continue
             if report is not None:
                 self._learn_sticks(report)
-                return
+                return True
         raise ConnectionError("the GamePad did not answer")
 
     def close(self) -> None:
