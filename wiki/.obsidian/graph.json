@@ -1,0 +1,33 @@
+{
+  "hideUnresolved": true,
+  "colorGroups": [
+    {
+      "query": "tag:#gamepad",
+      "color": {
+        "a": 1,
+        "rgb": 366185
+      }
+    },
+    {
+      "query": "tag:#runtime",
+      "color": {
+        "a": 1,
+        "rgb": 6514417
+      }
+    },
+    {
+      "query": "tag:#testing",
+      "color": {
+        "a": 1,
+        "rgb": 14251782
+      }
+    },
+    {
+      "query": "tag:#builder",
+      "color": {
+        "a": 1,
+        "rgb": 959977
+      }
+    }
+  ]
+}
