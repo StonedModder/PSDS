@@ -206,6 +206,8 @@ const char* op_name(Op op)
     case Op::Bl: return "bl";
     case Op::Bx: return "bx";
     case Op::BlxImm: return "blx";
+    case Op::Cbz: return "cbz";
+    case Op::Cbnz: return "cbnz";
     case Op::Swi: return "svc";
     case Op::Mrs: return "mrs";
     case Op::Msr: return "msr";
@@ -338,6 +340,10 @@ void format_insn(const Insn& in, char* buf, unsigned cap)
         f.addf(" 0x%08x", in.imm);
         break;
 
+    case Op::Cbz: case Op::Cbnz:
+        f.addf(" %s, 0x%08x", reg_name(in.rm), in.imm);
+        break;
+
     case Op::BlxImm:
         f.addf(" 0x%08x", in.imm);
         break;
@@ -387,7 +393,7 @@ void format_insn(const Insn& in, char* buf, unsigned cap)
         f.add("t"); // first slot is always the 'then' form
         for (unsigned slot = 2; slot <= k; ++slot)
         {
-            unsigned bit = (mask >> (4 - slot)) & 1u;
+            unsigned bit = (mask >> (5u - slot)) & 1u;
             f.add(bit == ((first & 1u)) ? "t" : "e");
         }
         f.addf(" %s", kCondNames[first & 15u]);

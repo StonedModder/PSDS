@@ -294,9 +294,16 @@ void Interpreter::step()
     }
 
     // Thumb IT block: slot conditions override the (absent) cond field.
+    // 16-bit Thumb data-processing encodings always carry S=1 in the
+    // encoding, but inside an IT block they do NOT update APSR — except
+    // CMP/CMN/TST/TEQ, which have no non-flag-setting form. 32-bit
+    // Thumb forms keep their explicit S bit.
     if (it_len_ != 0 && in.op != Op::It)
     {
         in.cond = (Cond)it_cond_[it_pos_];
+        if (in.size == 2 && in.op != Op::Cmp && in.op != Op::Cmn &&
+            in.op != Op::Tst && in.op != Op::Teq)
+            in.s = false;
         ++it_pos_;
         if (it_pos_ >= it_len_)
             clear_it();
@@ -371,7 +378,9 @@ void Interpreter::execute(const Insn& in, uint32_t pc)
             it_cond_[0] = (uint8_t)first;
             for (unsigned slot = 2; slot <= k; ++slot)
             {
-                const unsigned bit = (mask >> (4u - slot)) & 1u;
+                // Slot j (2..k) is encoded in bit (5-j); bit (4-k) is the
+                // end marker. The bit is that slot's condition bit 0.
+                const unsigned bit = (mask >> (5u - slot)) & 1u;
                 it_cond_[slot - 1] = (uint8_t)((first & 0xEu) | bit);
             }
         }
@@ -416,7 +425,9 @@ void Interpreter::execute(const Insn& in, uint32_t pc)
                 carry = sr.carry;
             }
             write_reg(in.rd, result, false);
-            if (!branched_)
+            // Outside IT, 16-bit Thumb shifts always set flags (decoder
+            // sets in.s); inside IT the S bit was cleared above.
+            if (in.s && !branched_)
                 cpu.set_nzcv((result >> 31) != 0, result == 0, carry != 0, cpu.flag_v());
             return;
         }
@@ -811,6 +822,17 @@ void Interpreter::execute(const Insn& in, uint32_t pc)
             clear_it();
             branched_ = true;
             cpu.r[15] = in.imm;
+            return;
+        }
+        if (in.op == Op::Cbz || in.op == Op::Cbnz)
+        {
+            const bool zero = cpu.r[in.rm] == 0;
+            if (zero == (in.op == Op::Cbz))
+            {
+                clear_it();
+                branched_ = true;
+                cpu.r[15] = in.imm;
+            }
             return;
         }
         if (in.op == Op::Bl)

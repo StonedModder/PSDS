@@ -225,14 +225,14 @@ static const unsigned char prog_post_pre_index[10] = {
 /* program: literal_adr (thumb)
  * expected: r0 = 0x12345678 (literal), r1 = address of data
  * disassembly:
- *      200b4: 4802         	ldr	r0, [pc, #0x8]          @ 0x200c0 <.text+0xc>
+ *      200b4: 4801         	ldr	r0, [pc, #0x4]          @ 0x200bc <.text+0x8>
  *      200b6: a101         	adr	r1, #4 <.text+0x7>
  *      200b8: df00         	svc	#0x0
  *      200ba: bf00         	nop
  *      200bc: 78 56 34 12  	.word	0x12345678
  */
 static const unsigned char prog_literal_adr[12] = {
-    0x02, 0x48, 0x01, 0xa1, 0x00, 0xdf, 0x00, 0xbf, 0x78, 0x56, 0x34, 0x12,
+    0x01, 0x48, 0x01, 0xa1, 0x00, 0xdf, 0x00, 0xbf, 0x78, 0x56, 0x34, 0x12,
 };
 /* program: sp_ops (thumb)
  * expected: r1 = [sp+4] written value, r2 = sp+8
@@ -448,7 +448,7 @@ static const unsigned char prog_arm_sum_loop[32] = {
     0xfb, 0xff, 0xff, 0xda, 0x00, 0x00, 0x00, 0xef,
 };
 /* program: arm_cond_exec (arm)
- * expected: r1 = 1, r2 = 0, r3 = 0x50000000
+ * expected: r1 = 1, r2 = 0, r3 = 0x40000001 (#5 ror 2)
  * disassembly:
  *      200b4: e3a00000     	mov	r0, #0
  *      200b8: e3500000     	cmp	r0, #0

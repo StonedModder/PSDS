@@ -66,6 +66,7 @@ enum class Op : uint8_t
     Ldm, Stm,
     // control flow
     B, Bl, Bx, BlxImm,
+    Cbz, Cbnz, // Thumb compare-and-branch on zero
     Swi,
     // psr / hint / coprocessor
     Mrs, Msr, Clz, Nop, It,

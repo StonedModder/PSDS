@@ -80,10 +80,10 @@ void set_ldst_addr(Insn& in, bool pre, bool up, bool wb, uint32_t offset, bool r
 // bits 15-11, so this maps each encoding space to a distinct group id).
 unsigned group16(uint16_t h)
 {
-    if ((h & 0xF800u) == 0x0000u)
-        return 0x00; // shift by immediate
-    if ((h & 0xFC00u) == 0x1800u)
+    if ((h & 0xF800u) == 0x1800u)
         return 0x03; // add/sub register or imm3
+    if ((h & 0xE000u) == 0x0000u)
+        return 0x00; // shift by immediate (lsl/lsr/asr)
     if ((h & 0xE000u) == 0x2000u)
         return 0x04; // mov/cmp/add/sub rd, #imm8
     if ((h & 0xFC00u) == 0x4000u)
@@ -139,19 +139,32 @@ uint32_t expand_imm_arm(uint32_t imm12, uint32_t* carry, uint32_t carry_in)
 
 uint32_t expand_imm_thumb(uint32_t imm12, uint32_t* carry, uint32_t carry_in)
 {
-    const unsigned rot5 = (imm12 >> 8) & 0x1Fu; // i:imm3
+    // imm12 = i:imm3:imm8. When imm12[11:10] == 00 (i == 0, imm3 < 4) the four
+    // special cases apply; otherwise the value is ROR('1':imm8[6:0],
+    // i:imm3:imm8[7]) per the ARMv7 ThumbExpandImm rule (the top bit of imm8
+    // extends the rotation count and a leading 1 is inserted).
     const uint32_t imm8 = imm12 & 0xFFu;
-    uint32_t value;
-    switch (rot5)
+    const unsigned i = (imm12 >> 11) & 1u;
+    const unsigned imm3 = (imm12 >> 8) & 7u;
+    if (i == 0 && imm3 < 4u)
     {
-    case 0: value = imm8; break;
-    case 1: value = (imm8 << 8) | imm8; break;
-    case 2: value = (imm8 << 24) | (imm8 << 8); break;
-    case 3: value = imm8 * 0x01010101u; break;
-    default: value = ror32(imm8, rot5); break;
+        uint32_t value;
+        switch (imm3)
+        {
+        case 0: value = imm8; break;
+        case 1: value = (imm8 << 8) | imm8; break;
+        case 2: value = (imm8 << 24) | (imm8 << 8); break;
+        default: value = imm8 * 0x01010101u; break;
+        }
+        if (carry)
+            *carry = carry_in; // no rotation: carry unchanged
+        return value;
     }
+    const unsigned rot5 = ((imm12 >> 7) & 0x1Fu); // i:imm3:imm8[7]
+    const uint32_t unrotated = 0x80u | (imm8 & 0x7Fu);
+    const uint32_t value = ror32(unrotated, rot5);
     if (carry)
-        *carry = rot5 < 4u ? carry_in : (value >> 31);
+        *carry = value >> 31;
     return value;
 }
 
@@ -188,7 +201,7 @@ Insn decode_arm(uint32_t word, uint32_t pc)
             in.op = Op::Bx;
             in.kind = Kind::Branch;
             in.rm = (uint8_t)b(word, 3, 0);
-            in.rs = (uint8_t)b(word, 24, 24); // 1 = link (BLX)
+            in.rs = (uint8_t)b(word, 5, 5); // 1 = link (BLX)
             return in;
         }
         // CLZ
@@ -276,9 +289,9 @@ Insn decode_arm(uint32_t word, uint32_t pc)
                 in.rm = (uint8_t)b(word, 3, 0);
             return in;
         }
-        if (b(word, 4, 4) == 1u)
+        if (b(word, 7, 7) == 1u && b(word, 4, 4) == 1u)
         {
-            in.op = Op::Undefined; // swap / media space
+            in.op = Op::Undefined; // remaining swap space
             in.kind = Kind::Unallocated;
             return in;
         }
@@ -501,17 +514,19 @@ Insn decode_thumb(uint16_t hw1, uint16_t hw2, uint32_t pc)
                 {
                     if (b(h2, 12, 12) == 0u)
                     {
-                        // B T3: conditional wide.
+                        // B T3: conditional wide. The two J bits fill the
+                        // offset MSBs directly with hw2[11] first (validated
+                        // against llvm-mc + capstone 5 for all J combinations).
                         in.op = Op::B;
                         in.cond = (Cond)b(h1, 9, 6);
                         const uint32_t imm21 =
-                            (s << 20) | (i1 << 19) | (i2 << 18) | (b(h1, 5, 0) << 12) |
-                            (b(h2, 10, 0) << 1);
+                            (s << 20) | (b(h2, 11, 11) << 19) | (b(h2, 13, 13) << 18) |
+                            (b(h1, 5, 0) << 12) | (b(h2, 10, 0) << 1);
                         in.imm = (pc + 4) + (uint32_t)sext32(imm21, 21);
                     }
                     else
                     {
-                        // B T4: unconditional wide.
+                        // B T4: unconditional wide (I1/I2 = NOT(J^S)).
                         in.op = Op::B;
                         const uint32_t imm25 = (s << 24) | (i1 << 23) | (i2 << 22) |
                                                (b(h1, 9, 0) << 12) | (b(h2, 10, 0) << 1);
@@ -530,11 +545,12 @@ Insn decode_thumb(uint16_t hw1, uint16_t hw2, uint32_t pc)
                     }
                     else
                     {
-                        // BLX T2: target word aligned, switches to A32.
+                        // BLX T2: same offset field as BL T2 (hw2 bit 0 is 0);
+                        // target is word aligned and switches to A32.
                         in.op = Op::BlxImm;
-                        const uint32_t imm24 = (s << 23) | (i1 << 22) | (i2 << 21) |
-                                               (b(h1, 9, 0) << 12) | (b(h2, 10, 1) << 1);
-                        in.imm = (((pc + 4) & ~3u) + (uint32_t)sext32(imm24, 24));
+                        const uint32_t imm25 = (s << 24) | (i1 << 23) | (i2 << 22) |
+                                               (b(h1, 9, 0) << 12) | (b(h2, 10, 0) << 1);
+                        in.imm = (((pc + 4) & ~3u) + (uint32_t)sext32(imm25, 25));
                     }
                 }
                 return in;
@@ -882,21 +898,23 @@ Insn decode_thumb(uint16_t hw1, uint16_t hw2, uint32_t pc)
 
     case 0x08:
     {
-        // load/store with register offset.
+        // load/store with register offset: 0101 L B 0 Ro Rb Rd (word/byte) or
+        // 0101 H S 1 Ro Rb Rd (signed forms). L/H = bit 11, B/S = bit 10,
+        // the form selector is bit 9 (verified against llvm-mc encodings).
         in.kind = Kind::LdSt;
         in.rd = (uint8_t)b(h, 2, 0);
         in.rn = (uint8_t)b(h, 5, 3);
         in.rm = (uint8_t)b(h, 8, 6);
-        if (b(h, 10, 10) == 0u)
+        if (b(h, 9, 9) == 0u)
         {
-            const bool load = b(h, 12, 12) != 0;
-            const bool byte = b(h, 11, 11) != 0;
+            const bool load = b(h, 11, 11) != 0;
+            const bool byte = b(h, 10, 10) != 0;
             in.op = load ? (byte ? Op::Ldrb : Op::Ldr) : (byte ? Op::Strb : Op::Str);
         }
         else
         {
-            const unsigned hs = (b(h, 12, 12) << 1) | b(h, 11, 11);
-            static const Op kSign[4] = {Op::Strh, Op::Ldrh, Op::Ldrsb, Op::Ldrsh};
+            const unsigned hs = (b(h, 11, 11) << 1) | b(h, 10, 10);
+            static const Op kSign[4] = {Op::Strh, Op::Ldrsb, Op::Ldrh, Op::Ldrsh};
             in.op = kSign[hs];
         }
         set_ldst_addr(in, true, true, false, 0, true);
@@ -978,6 +996,15 @@ Insn decode_thumb(uint16_t hw1, uint16_t hw2, uint32_t pc)
             in.rn = 13;
             in.w = true;
             in.reglist = (uint16_t)((h & 0xFFu) | (b(h, 8, 8) != 0 ? (1u << 15) : 0u));
+            return in;
+        }
+        if ((h & 0xF500u) == 0xB100u) // cbz / cbnz
+        {
+            in.kind = Kind::Branch;
+            in.op = b(h, 11, 11) != 0 ? Op::Cbnz : Op::Cbz;
+            in.rm = (uint8_t)b(h, 2, 0);
+            const uint32_t off = ((b(h, 9, 9) << 5) | b(h, 7, 3)) << 1;
+            in.imm = (pc + 4) + off;
             return in;
         }
         if (b(h, 15, 8) == 0xBFu)

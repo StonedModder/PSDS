@@ -1,0 +1,34 @@
+# ps5-3ds - build and run the PSDS recompiler (guest CPU) host tests.
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+#   make -C tests/recompiler -f Makefile.recompiler run
+#
+# Compiles test_recompiler.cpp against the shipping modules in <repo>/recompiler:
+# the ARMv6K/Thumb decoder (decode.cpp), the typed IR and disassembly text
+# (ir.cpp), the 3DS guest memory model (mem.cpp), the instruction trace
+# (trace.cpp) and the IR interpreter (interp.cpp). C++17, no exceptions.
+
+OUT ?= ../../build/host
+RECOMPILER := ../../recompiler
+CXX ?= c++
+CXXFLAGS ?= -O2
+SOURCES := test_recompiler.cpp \
+	$(RECOMPILER)/ir.cpp \
+	$(RECOMPILER)/decode.cpp \
+	$(RECOMPILER)/mem.cpp \
+	$(RECOMPILER)/trace.cpp \
+	$(RECOMPILER)/interp.cpp
+HEADERS := $(RECOMPILER)/ir.h $(RECOMPILER)/decode.h $(RECOMPILER)/mem.h \
+	$(RECOMPILER)/trace.h $(RECOMPILER)/interp.h guest_programs.inc
+
+$(OUT)/recompiler-tests: $(SOURCES) $(HEADERS) Makefile.recompiler
+	mkdir -p "$(OUT)"
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -std=c++17 -fno-exceptions -Wall -Wextra \
+		-Wpedantic -Werror -I"$(RECOMPILER)" $(SOURCES) $(LDFLAGS) -o "$@"
+
+.PHONY: run clean
+run: $(OUT)/recompiler-tests
+	"$(OUT)/recompiler-tests"
+
+clean:
+	rm -f "$(OUT)/recompiler-tests"

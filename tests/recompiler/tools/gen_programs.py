@@ -228,7 +228,7 @@ prog("literal_adr", "thumb", "r0 = 0x12345678 (literal), r1 = address of data", 
     .syntax unified
     .text
     .thumb
-    ldr r0, [pc, #8]
+    ldr r0, [pc, #4]
     adr r1, 1f
     svc #0
     nop
@@ -409,7 +409,7 @@ prog("arm_sum_loop", "arm", "r0 = 55 (sum 1..10, A32)", """
     swi #0
 """)
 
-prog("arm_cond_exec", "arm", "r1 = 1, r2 = 0, r3 = 0x50000000", """
+prog("arm_cond_exec", "arm", "r1 = 1, r2 = 0, r3 = 0x40000001 (#5 ror 2)", """
     .syntax unified
     .text
     .arm
