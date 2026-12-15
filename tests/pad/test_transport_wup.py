@@ -87,6 +87,12 @@ class FakePad:
 
 
 class DecodeTests(unittest.TestCase):
+    def test_button_names_match_upstreams_padtest(self):
+        got = wup.decode_input(input_report(buttons=wup.BTN_A | wup.BTN_UP | wup.BTN_ZR), WIDTH, HEIGHT)
+        self.assertEqual(wup.button_names(got.buttons), ["A", "Up", "ZR"])
+        side = wup.decode_input(input_report(side=0x80), WIDTH, HEIGHT)
+        self.assertEqual(wup.button_names(side.buttons), ["L3"])
+
     def test_buttons_survive_and_sync_bit_is_dropped(self):
         report = input_report(buttons=0b1010_0101_0101_1111)
         got = wup.decode_input(report, WIDTH, HEIGHT)

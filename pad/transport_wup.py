@@ -57,6 +57,38 @@ STICK_CALM = 300       # within this of centre counts as "at rest"
 
 REPORT_BYTES = 128
 
+# Button bits, named as upstream's padtest.c names them (WUPSTREAM_A ...), so a
+# game can say `buttons & BTN_A` rather than counting shifts. The pad's SYNC
+# bit is excluded from the word entirely.
+BTN_SYNC = 1 << 0        # the pad's own, never ours
+BTN_A = 1 << 1
+BTN_B = 1 << 2
+BTN_X = 1 << 3
+BTN_Y = 1 << 4
+BTN_UP = 1 << 5
+BTN_DOWN = 1 << 6
+BTN_LEFT = 1 << 7
+BTN_RIGHT = 1 << 8
+BTN_L = 1 << 9
+BTN_R = 1 << 10
+BTN_ZL = 1 << 11
+BTN_ZR = 1 << 12
+BTN_PLUS = 1 << 13
+BTN_MINUS = 1 << 14
+BTN_L3 = 1 << 24          # these three ride in the report's side byte
+BTN_R3 = 1 << 25
+BTN_TV = 1 << 26
+
+BUTTON_NAMES = ((BTN_A, "A"), (BTN_B, "B"), (BTN_X, "X"), (BTN_Y, "Y"),
+                (BTN_UP, "Up"), (BTN_DOWN, "Down"), (BTN_LEFT, "Left"), (BTN_RIGHT, "Right"),
+                (BTN_L, "L"), (BTN_R, "R"), (BTN_ZL, "ZL"), (BTN_ZR, "ZR"),
+                (BTN_PLUS, "+"), (BTN_MINUS, "-"), (BTN_L3, "L3"), (BTN_R3, "R3"), (BTN_TV, "TV"))
+
+
+def button_names(buttons: int) -> list:
+    """Which buttons a word holds, in upstream's own names."""
+    return [name for bit, name in BUTTON_NAMES if buttons & bit]
+
 
 @dataclass
 class Input:
