@@ -77,6 +77,7 @@ class Card:
     art: list = field(default_factory=list)   # flat RGB rows, LABEL_W*PX by LABEL_H*PX
     art_w: int = 0
     art_h: int = 0
+    selected: bool = False                     # the chosen cart catches a warm rim
 
 
 def _rounded_box(px: float, py: float, cx: float, cy: float, hx: float, hy: float,
@@ -244,9 +245,11 @@ def render(cards: list, camera: Camera, art_scale: float = 1.0) -> list:
                     red, green, blue = int(red * shade), int(green * shade), int(blue * shade)
                 else:
                     shade = ((0.30 + 0.72 * diffuse) * face_gradient + edge_lift) * ao
-                    red = int(SHELL[0] * shade + 70 * spec + 26 * rim)
-                    green = int(SHELL[1] * shade + 70 * spec + 26 * rim)
-                    blue = int(SHELL[2] * shade + 70 * spec + 26 * rim)
+                    warm = (255, 176, 64)
+                    boost = (0.85 * rim) if card.selected else 0.0   # selection rim glow
+                    red = int(SHELL[0] * shade + 70 * spec + 26 * rim + warm[0] * boost)
+                    green = int(SHELL[1] * shade + 70 * spec + 26 * rim + warm[1] * boost)
+                    blue = int(SHELL[2] * shade + 70 * spec + 26 * rim + warm[2] * boost)
 
                 at = sx * 3
                 slot = sy * width + sx

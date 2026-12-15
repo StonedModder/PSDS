@@ -148,6 +148,7 @@ def draw_status(image: Image.Image, pad: PadStatus) -> None:
     plate = Image.new("RGBA", (250, 46), (0, 0, 0, 0))
     pdraw = ImageDraw.Draw(plate)
     pdraw.rounded_rectangle([0, 0, 249, 45], radius=12, fill=(24, 27, 36, 190))
+    pdraw.rounded_rectangle([0, 0, 249, 45], radius=12, outline=(70, 76, 94, 220), width=1)
     image.paste(plate, (x - 12, y - 10), plate)
 
     if pad.connected:
@@ -173,7 +174,7 @@ def draw_status(image: Image.Image, pad: PadStatus) -> None:
 def draw_hints(image: Image.Image) -> None:
     draw = ImageDraw.Draw(image)
     font = _font(13)
-    text = "LEFT/RIGHT  SELECT        X  OPEN        OPTIONS  SETTINGS"
+    text = "LEFT/RIGHT  SELECT    X  OPEN    OPTIONS  SETTINGS"
     width = draw.textlength(text, font=font)
     draw.text((W - 56 - width, H - 62), text, font=font, fill=TEXT_DIM)
 
@@ -182,11 +183,13 @@ def draw_title(image: Image.Image, game: GameState) -> None:
     if not game.title:
         return
     draw = ImageDraw.Draw(image)
-    font = _font(34)
+    font = _font(44)
     small = _font(15)
     width = draw.textlength(game.title, font=font)
     x = (W - width) / 2
-    y = H * 0.70
+    y = H * 0.685
+    # A short accent rule above the title ties it to the wordmark's language.
+    draw.rectangle([W / 2 - 26, y - 22, W / 2 + 26, y - 18], fill=ACCENT)
     draw.text((x, y), game.title, font=font, fill=TEXT)
     if game.publisher:
         pw = draw.textlength(game.publisher, font=small)
