@@ -1,0 +1,31 @@
+# ps5-3ds - build and run the PSDS coverflow-port host tests.
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+#   make -C tests/native -f Makefile.coverflow
+#
+# Compiles test_coverflow_port.cpp against the shipping modules in
+# <ps5-baseline>/native (the same files the app builds): the coverflow math
+# port, the shell state machine, and the cart-art PNG decoder.
+
+OUT ?= ../../build/host
+PS5_BASELINE ?= $(abspath ../../../../ps5-baseline)
+NATIVE := $(PS5_BASELINE)/native
+CXX ?= c++
+CC ?= cc
+CXXFLAGS ?= -O2
+SOURCES := test_coverflow_port.cpp $(NATIVE)/coverflow.cpp $(NATIVE)/shell.cpp
+
+$(OUT)/coverflow-tests: $(SOURCES) $(NATIVE)/coverflow.hpp $(NATIVE)/shell.hpp \
+		$(NATIVE)/png.c $(NATIVE)/png.h Makefile.coverflow
+	mkdir -p "$(OUT)"
+	$(CC) $(CPPFLAGS) $(CFLAGS) -std=c11 -O2 -Wall -Wextra -Wpedantic \
+		-c "$(NATIVE)/png.c" -o "$(OUT)/png.o"
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -std=c++20 -Wall -Wextra -Wpedantic \
+		-I"$(NATIVE)" $(SOURCES) "$(OUT)/png.o" $(LDFLAGS) -o "$@"
+
+.PHONY: run clean
+run: $(OUT)/coverflow-tests
+	"$(OUT)/coverflow-tests"
+
+clean:
+	rm -f "$(OUT)/coverflow-tests" "$(OUT)/png.o"

@@ -1,10 +1,18 @@
 """Local development debugger for the native 3DS-on-PS5 runtime.
 
 Stdio only. Private loopback forward or the original two-screen fixture. No files,
-process control, save access or public listener.
+process control, save access or public listener. The console_* tools drive the
+real console through the ps5devloop payload client (argv lists only); their PNG
+artifacts are the one thing written to disk.
 """
 import argparse
+import asyncio
+import hashlib
 import json
+import os
+import secrets
+import tempfile
+import time
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -12,8 +20,11 @@ from mcp.server.fastmcp import FastMCP, Image
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
+from webui.console import ConsoleError, ConsoleProxy
+
 from . import schemas
-from .schemas import Closed, Diff, Evidence, Events, Scenario, Screen, Session, State, Stats
+from .schemas import (Closed, ConsoleGrab, ConsoleReply, Diff, Evidence, Events, Scenario,
+                      Screen, Session, State, Stats)
 from .station import Station
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -32,6 +43,7 @@ if args.forward is not None and not 1024 <= args.forward <= 65535:
 if args.forward and not args.build:
     raise SystemExit('--build is required with --forward.')
 station = Station(args)
+console = ConsoleProxy()
 
 mcp = FastMCP('PSDS',instructions=(
     'Inspect and test one running development build. Start with status, connect, then capture. '
@@ -161,6 +173,72 @@ async def evidence() -> Evidence:
     if not station.evidence:
         raise ValueError('No scenario has run in this session.')
     return schemas.Evidence.model_validate(station.evidence)
+
+
+def _artifacts() -> Path:
+    """Where console_grab leaves its PNG bytes: one artifact file per grab."""
+    where = os.environ.get('PSDS_CONSOLE_ARTIFACTS')
+    path = Path(where) if where else Path(tempfile.mkdtemp(prefix='psds-console-'))
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+@mcp.tool(annotations=READ)
+async def console_ping() -> ConsoleReply:
+    """Is the resident ps5devloop payload answering on the console. Fixture untouched."""
+    try:
+        return schemas.ConsoleReply.model_validate(await asyncio.to_thread(console.status))
+    except (ValueError, ConsoleError) as exc:
+        raise ValueError(str(exc)) from None
+
+
+@mcp.tool(annotations=MOVE)
+async def console_launch(
+    title_id: Annotated[str, Field(pattern=r'^[A-Za-z0-9-]{1,32}$')],
+) -> ConsoleReply:
+    """Start a title on the console the way the shell would."""
+    try:
+        return schemas.ConsoleReply.model_validate(await asyncio.to_thread(console.launch, title_id))
+    except (ValueError, ConsoleError) as exc:
+        raise ValueError(str(exc)) from None
+
+
+@mcp.tool(annotations=MOVE)
+async def console_kill() -> ConsoleReply:
+    """Stop whatever title the console is running."""
+    try:
+        return schemas.ConsoleReply.model_validate(await asyncio.to_thread(console.kill))
+    except (ValueError, ConsoleError) as exc:
+        raise ValueError(str(exc)) from None
+
+
+@mcp.tool(annotations=MOVE)
+async def console_fixmode(
+    title_id: Annotated[str, Field(pattern=r'^[A-Za-z0-9-]{1,32}$')],
+) -> ConsoleReply:
+    """Make a title folder readable and executable everywhere on the console."""
+    try:
+        return schemas.ConsoleReply.model_validate(await asyncio.to_thread(console.fixmode, title_id))
+    except (ValueError, ConsoleError) as exc:
+        raise ValueError(str(exc)) from None
+
+
+@mcp.tool(annotations=READ)
+async def console_grab(request: str, folder: str) -> ConsoleGrab:
+    """Ask the running title for its frame. Both paths must be under
+    /data/homebrew/<title id>/; the PNG bytes are written to an artifact file
+    and its path, size and sha256 come back."""
+    try:
+        result = await asyncio.to_thread(console.grab, request, folder)
+    except (ValueError, ConsoleError) as exc:
+        raise ValueError(str(exc)) from None
+    png = result.pop('png')
+    path = _artifacts() / f'grab-{time.strftime("%Y%m%d-%H%M%S")}-{secrets.token_hex(4)}.png'
+    path.write_bytes(png)
+    return schemas.ConsoleGrab.model_validate({
+        **result, 'path': str(path), 'size': len(png),
+        'sha256': hashlib.sha256(png).hexdigest(),
+    })
 
 
 @mcp.resource('debug://guide/protocol',mime_type='text/markdown')

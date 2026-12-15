@@ -98,3 +98,22 @@ class Diff(Out):
     changed_pct: float
     bounds: list[int] | None
     max_delta: int
+
+
+class ConsoleReply(Out):
+    """One payload text-protocol answer and the exact argv that asked for it."""
+    ok: bool
+    command: str
+    answer: str
+    argv: list[str]
+
+
+class ConsoleGrab(Out):
+    """A grabbed frame saved as a PNG artifact, with its provenance."""
+    ok: bool
+    command: str
+    answer: str
+    argv: list[str]
+    path: str
+    size: Count
+    sha256: str

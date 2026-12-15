@@ -7,6 +7,7 @@ from typing import Callable
 from urllib.parse import parse_qs
 
 from .auth import Auth
+from .console import ConsoleError, ConsoleProxy, answer_header
 from .jobs import JobManager
 from .library import Library
 from .limits import DEFAULT_HOST, MAX_LOG_LINES
@@ -41,7 +42,8 @@ def _json(response: dict, status: int, payload: dict, extra_headers: dict | None
 
 class App:
     def __init__(self, state_dir: Path, data_dir: Path, log: Callable[[str], None] | None = None,
-                 host: str = DEFAULT_HOST):
+                 host: str = DEFAULT_HOST, console: ConsoleProxy | None = None,
+                 pad_transport=None):
         self.state_dir = Path(state_dir)
         self.data_dir = Path(data_dir)
         self.data_dir.mkdir(parents=True, exist_ok=True)
@@ -52,7 +54,8 @@ class App:
         self.logs = LogRing()
         self.uploads = UploadStore(self.data_dir)
         self.jobs = JobManager(self.data_dir)
-        self.pads = PadRegistry()
+        self.pads = PadRegistry(self.state_dir, transport=pad_transport)
+        self.console = console or ConsoleProxy()
         self.library = Library(self.state_dir, self.data_dir)
         self.router = Router()
         self._register()
@@ -79,6 +82,12 @@ class App:
         self.router.post('/api/pads/pair/start', self._pads_start)
         self.router.post('/api/pads/pair/confirm', self._pads_confirm)
         self.router.prefix('DELETE', '/api/pads/', self._pads_delete)
+        # Console proxy: the ps5devloop payload text protocol over argv-only calls.
+        self.router.get('/api/console', self._console_status)
+        self.router.post('/api/console/launch', self._console_launch)
+        self.router.post('/api/console/kill', self._console_kill)
+        self.router.post('/api/console/fixmode', self._console_fixmode)
+        self.router.post('/api/console/grab', self._console_grab)
         # Coverflow library surface.
         self.router.get('/', self._coverflow_page)
         self.router.get('/coverflow', self._coverflow_page)
@@ -278,6 +287,74 @@ class App:
         status, payload = self.pads.remove(pad_id)
         _json(response, status, payload)
 
+    # -- console proxy ----------------------------------------------------
+    def _console_body(self, request: dict, response: dict, fields: set) -> dict | None:
+        data = parse_json_body(request['body']) or {}
+        if not isinstance(data, dict) or set(data) != fields:
+            _json(response, 400, {'ok': False, 'error': 'invalid'})
+            return None
+        return data
 
-def create_app(*, state_dir, data_dir, log=None, host=DEFAULT_HOST, **_kwargs) -> App:
-    return App(Path(state_dir), Path(data_dir), log=log, host=host)
+    def _console_run(self, response: dict, call, *args):
+        try:
+            result = call(*args)
+        except ValueError as exc:
+            _json(response, 400, {'ok': False, 'error': str(exc)})
+            return None
+        except ConsoleError as exc:
+            self.record_log(f'console error: {exc} answer={answer_header(exc.answer)}')
+            _json(response, 502, {'ok': False, 'error': str(exc),
+                                  'answer': answer_header(exc.answer), 'argv': exc.argv})
+            return None
+        return result
+
+    def _console_status(self, request: dict, _rest: str, response: dict):
+        result = self._console_run(response, self.console.status)
+        if result is not None:
+            _json(response, 200, result)
+
+    def _console_launch(self, request: dict, _rest: str, response: dict):
+        data = self._console_body(request, response, {'title_id'})
+        if data is None:
+            return
+        result = self._console_run(response, self.console.launch, data['title_id'])
+        if result is not None:
+            _json(response, 200, result)
+
+    def _console_kill(self, request: dict, _rest: str, response: dict):
+        if self._console_body(request, response, set()) is None:
+            return
+        result = self._console_run(response, self.console.kill)
+        if result is not None:
+            _json(response, 200, result)
+
+    def _console_fixmode(self, request: dict, _rest: str, response: dict):
+        data = self._console_body(request, response, {'title_id'})
+        if data is None:
+            return
+        result = self._console_run(response, self.console.fixmode, data['title_id'])
+        if result is not None:
+            _json(response, 200, result)
+
+    def _console_grab(self, request: dict, _rest: str, response: dict):
+        data = self._console_body(request, response, {'request', 'folder'})
+        if data is None:
+            return
+        result = self._console_run(response, self.console.grab, data['request'], data['folder'])
+        if result is None:
+            return
+        png = result.pop('png')
+        self.record_log(f"console grab {len(png)} bytes answer={answer_header(result['answer'])}")
+        response.update(status=200, headers={
+            'Content-Type': 'image/png',
+            'Cache-Control': 'no-store',
+            'Content-Security-Policy': CSP_ASSET,
+            'X-Content-Type-Options': 'nosniff',
+            'X-PSDS-Console-Answer': answer_header(result['answer']),
+        }, body=png)
+
+
+def create_app(*, state_dir, data_dir, log=None, host=DEFAULT_HOST,
+               console=None, pad_transport=None, **_kwargs) -> App:
+    return App(Path(state_dir), Path(data_dir), log=log, host=host,
+               console=console, pad_transport=pad_transport)
